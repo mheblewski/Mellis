@@ -370,6 +370,19 @@ describe('now-situation hysteresis', () => {
     expect(decideNowSituation(input(8)).state).not.toBe('5b');
   });
 
+  it('the forecast does not come back at the reading after a rise that ended it (owner, 2026-12-29)', () => {
+    const at = (tail: number[], lastFlag: number) => decideNowSituation(base({
+      readings: withHistory(tail, 130),
+      alert: { notified_at: ago(23), last_triggered_at: ago(lastFlag), grams: 4 },
+      evaluation: evaluation({ status: 'SUPPRESSED', minutes_to_low: null }),
+      dose: dose(4),
+    })).state;
+    const newest = [120, 111, 104, 119, 124];
+    const flaggedReading = (Date.parse(ago(0)) - Date.parse(withHistory(newest, 130).at(-3)!.at)) / 60_000;
+    expect(at(newest.slice(0, 4), flaggedReading - 5)).not.toMatch(/^5/);
+    expect(at(newest, flaggedReading)).not.toMatch(/^5/);
+  });
+
   it('a rise of 10 from 70 up ends the forecast at once, held or still alarming (owner, 2026-11-20)', () => {
     const input = (tail: number[], status: 'CLEAR' | 'TRIGGER') => base({
       readings: withHistory(tail, 130),
@@ -1025,5 +1038,78 @@ describe('now-situation v5: planned meal and the bar button (owner, 2026-11-09)'
 
   it('without a plan read nothing changes', () => {
     expect(decideNowSituation(base({ ...calm })).sentence).toBe('');
+  });
+});
+
+describe('now-situation v7: the meal of a "Za 15 min" bolus (owner, 2026-11-25)', () => {
+  const ahead = (minutes: number) => new Date(NOW.getTime() + minutes * 60_000).toISOString();
+  const acting = { loop: { system: 'TRIO' as const, snapshots: snapshots({ iob_u: 4 }), plan_rate_u_per_h: 1 } };
+  const later = (by: Partial<NowRemoteBolus> = {}, carbsIn = 12, sentAgo = 3) => ({
+    ...acting,
+    readings: withHistory([140, 140, 140], 140),
+    boluses: [{ at: ago(sentAgo), units: 4 }],
+    remote_boluses: [mine(sentAgo, 4, 40), { ...mine(sentAgo, 4, 40), carbs_at: ahead(carbsIn), ...by }].slice(1),
+  });
+
+  it('counts down to the meal instead of "no carbs for the bolus"', () => {
+    // Before v7 the carbs dated later were not read, and the bolus looked like one without carbs.
+    expect(decideNowSituation(base({ ...later(), remote_boluses: [mine(3, 4, 40)] })).state).toBe('1f');
+    const result = decideNowSituation(base(later()));
+    expect(result.state).not.toBe('1f');
+    expect(result.second).toEqual({ kind: 'MEAL', label: 'Posiłek za', value: '12 min', unit: null, note: null });
+    expect(result.sentence).toBe('');
+    expect(result.detail).toBeNull();
+    expect(result.meal).toEqual({ at: ahead(12), carbs_g: 40 });
+    expect(result.dose_policy_version).toBeNull();
+  });
+
+  it('names the other caregiver, whose bolus line it replaces', () => {
+    const result = decideNowSituation(base(later({ by_user_id: 'ewa', by_name: 'Ewa', by_gender: 'f' })));
+    expect(result.sentence).toBe('Ewa podała bolus 4 j o 12:37.');
+    expect(result.second?.kind).toBe('MEAL');
+  });
+
+  it('carbs without the bolus: no countdown, the sentence says so', () => {
+    const result = decideNowSituation(base({ ...later({ status: 'PARTIAL' }), boluses: [] }));
+    expect(result.second).toBeNull();
+    expect(result.meal).toBeNull();
+    expect(result.sentence).toBe('Węgle 40 g są już w Trio na 12:52. Bolus nie został podany.');
+  });
+
+  it('bolus refused, then given by its bolus-only retry: counts down as given (review 2026-11-25)', () => {
+    const input = later({ status: 'PARTIAL' }, 12, 4);
+    input.remote_boluses = [...input.remote_boluses, { ...mine(2, 4, 0), carbs_at: ahead(12), later_carbs_g: 40 }];
+    input.boluses = [{ at: ago(2), units: 4 }];
+    const result = decideNowSituation(base(input));
+    expect(result.second?.kind).toBe('MEAL');
+    expect(result.sentence).toBe('');
+    expect(result.meal).toEqual({ at: ahead(12), carbs_g: 40 });
+    expect(result.state).not.toBe('1f');
+  });
+
+  it('low enough that waiting costs more: the meal may start now, the slot stays', () => {
+    const low = decideNowSituation(base({ ...later(), readings: withHistory([88, 88, 88], 88) }));
+    expect(low.sentence).toBe('Można zacząć posiłek od razu, bez czekania do 12:52.');
+    expect(low.second?.kind).toBe('MEAL');
+    const falling = decideNowSituation(base({ ...later(), readings: withHistory([120, 113, 106], 125) }));
+    expect(falling.sentence).toBe('Można zacząć posiłek od razu, bez czekania do 12:52.');
+    expect(decideNowSituation(base({ ...later(), readings: withHistory([120, 116, 112], 125) })).sentence).toBe('');
+  });
+
+  it('a low keeps the slot and the sentence; the meal goes under it', () => {
+    const result = decideNowSituation(base({ ...later(), readings: withHistory([72, 68, 64], 90) }));
+    expect(result.second?.kind).not.toBe('MEAL');
+    expect(result.detail).toContain('Posiłek najlepiej zacząć od razu.');
+    expect(result.sentence).not.toContain('Węgle 40 g');
+  });
+
+  it('ends when the carbs are due, and the nearest of two meals counts', () => {
+    const due = decideNowSituation(base({ ...later({}, -1, 16), carbs: [{ at: ago(1), grams: 40, kind: 'MEAL', source: 'LOOP' }] }));
+    expect(due.meal).toBeNull();
+    expect(due.second?.kind).not.toBe('MEAL');
+    expect(due.state).not.toBe('1f');
+    const two = later();
+    two.remote_boluses = [...two.remote_boluses, { ...mine(1, 1, 10), carbs_at: ahead(5) }];
+    expect(decideNowSituation(base(two)).second?.value).toBe('5 min');
   });
 });

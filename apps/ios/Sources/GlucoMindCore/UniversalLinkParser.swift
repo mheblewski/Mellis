@@ -69,7 +69,7 @@ public enum UniversalLinkParser {
 /// reminder without either). Opens the patient's start screen.
 public enum PatientLinkParser {
     /// Push types whose tap may lead to the patient alone when nothing more precise parses.
-    public static let patientPushTypes: Set<String> = ["care_reminder"]
+    public static let patientPushTypes: Set<String> = ["care_reminder", "meal_time"]
 
     public static func parsePath(_ path: String) -> String? {
         let sanitizedPath = path.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: true).first.map(String.init) ?? path

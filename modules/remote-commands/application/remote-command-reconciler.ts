@@ -65,6 +65,13 @@ export interface RemoteCommandReconcilerDeps {
   log(event: Record<string, unknown>): void;
 }
 
+/**
+ * Each retry names the command refused just before it, so a chain is as long as the caregiver's tries: 2026-11-24 the
+ * 16th try of a 0,4 j bolus (15 refused while the pump did not answer) was 16 steps from the carbs' command, past the
+ * old limit of 5, and its bolus never joined the meal. The limit only stops a broken chain.
+ */
+const RETRY_CHAIN_MAX = 100;
+
 /** Commands authorized this long ago are still matched (a NO_REPLY command may show up in Nightscout late). */
 export const REMOTE_COMMAND_MATCH_LOOKBACK_MINUTES = 60;
 
@@ -157,7 +164,8 @@ export class RemoteCommandReconciler {
         }
         const tabRoot = await this.bolusTabRoot(patientId, command);
         // A retry sent without its own reminders keeps the ones the refused command was set with.
-        const tabReminders = tabRoot ? (command.reminders ?? tabRoot.reminders ?? null) : null;
+        // MEAL_TIME is the command's own push at the carbs' time (the worker sends it): it makes no meal and is no meal's reminder.
+        const tabReminders = tabRoot ? mealReminders(command.reminders ?? tabRoot.reminders ?? null) : null;
         // "Zapisz jako posiłek" (or a reminder, which needs a meal): the tab's dose becomes a meal; a retry keeps the root's tick.
         const tabMeal = !!tabRoot && (command.create_meal === true || tabRoot.create_meal === true || (tabReminders?.length ?? 0) > 0);
         if (tabRoot && !(tabMeal && match.purpose === 'NEW_MEAL')) {
@@ -239,21 +247,25 @@ export class RemoteCommandReconciler {
    */
   private async bolusTabRoot(patientId: string, command: RemoteCommandRecord): Promise<RemoteCommandRecord | null> {
     let current = command;
-    for (let depth = 0; depth < 5 && current.follows_command_id; depth += 1) {
+    const seen = new Set([command.id]);
+    for (let depth = 0; depth < RETRY_CHAIN_MAX && current.follows_command_id && !seen.has(current.follows_command_id); depth += 1) {
       const previous = await this.deps.commands.get(patientId, current.follows_command_id);
       if (!previous) break;
+      seen.add(previous.id);
       current = previous;
     }
     return current.source === 'BOLUS_SCREEN' && current.purpose === null ? current : null;
   }
 
-  /** The command a chain of retries started from (the one linked to the meal's action), at most a few retries back. */
+  /** The command a chain of retries started from (the one linked to the meal's action). */
   private async chainRoot(patientId: string, command: RemoteCommandRecord): Promise<RemoteCommandRecord | null> {
     let current = command;
-    for (let depth = 0; depth < 5 && current.follows_command_id; depth += 1) {
+    const seen = new Set([command.id]);
+    for (let depth = 0; depth < RETRY_CHAIN_MAX && current.follows_command_id && !seen.has(current.follows_command_id); depth += 1) {
       const previous = await this.deps.commands.get(patientId, current.follows_command_id);
       if (!previous) return null;
       if (previous.loop_action_id) return previous;
+      seen.add(previous.id);
       current = previous;
     }
     return null;
@@ -314,4 +326,10 @@ function units(value: number): string {
 function carbsAtMs(command: RemoteCommandRecord): number {
   const at = command.context?.carbs_at ? Date.parse(command.context.carbs_at) : NaN;
   return Number.isFinite(at) ? at : 0;
+}
+
+/** The reminders that belong to the meal (WBT, a second dose); null when none is left. */
+function mealReminders(reminders: BolusReminderRequest[] | null): BolusReminderRequest[] | null {
+  const kept = (reminders ?? []).filter((reminder) => reminder.kind !== 'MEAL_TIME');
+  return kept.length > 0 ? kept : null;
 }

@@ -6,6 +6,7 @@ import { PostgresGlucoMindRepository } from '@infra/db/postgres-glucomind.reposi
 import { PostgresLowRiskAlertRepository } from '@infra/db/postgres-low-risk-alert.repository';
 import { PushNotificationService } from '@modules/notifications/application/push-notification.service';
 import { isLowRiskCensorEnabled, isLowRiskRescueSource, LOW_RISK_ALERT_POLICY, LowRiskAlertService } from './low-risk-alert.service';
+import { lowRiskOnReading } from './low-risk-on-reading';
 import { isPredictionExperimentEnabled, predictionFlagOn } from './prediction-engine';
 
 /** Off with PREDICTION_LOW_ALERT_ENABLED=false (or 0), or with the whole prediction experiment off. */
@@ -13,12 +14,16 @@ export function isLowRiskAlertEnabled(env: Record<string, string | undefined>): 
   return isPredictionExperimentEnabled(env) && predictionFlagOn(env, 'PREDICTION_LOW_ALERT_ENABLED');
 }
 
-/** Every minute: for listed people's patients with the experiment on, score each new reading and push an alarm. */
+/**
+ * Every minute: for listed people's patients with the experiment on, score each new reading and push an alarm. A reading
+ * a sync just stored is scored at once, before the rescue alert decides (lowRiskOnReading); the minute is the fallback.
+ */
 @Injectable()
 export class LowRiskAlertWorker implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger('LowRisk');
   private timer: NodeJS.Timeout | null = null;
   private running = false;
+  private unregister: (() => void) | null = null;
   private readonly service: LowRiskAlertService | null;
 
   constructor(
@@ -50,11 +55,15 @@ export class LowRiskAlertWorker implements OnModuleInit, OnModuleDestroy {
     if (!this.service) return;
     this.timer = setInterval(() => void this.tick(), LOW_RISK_ALERT_POLICY.tick_ms);
     this.timer.unref?.();
+    const service = this.service;
+    this.unregister = lowRiskOnReading.register((now) => service.scoreReadings(now));
   }
 
   onModuleDestroy(): void {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+    this.unregister?.();
+    this.unregister = null;
   }
 
   private async tick(): Promise<void> {

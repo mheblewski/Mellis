@@ -35,6 +35,8 @@ final class LiveActivityController: ObservableObject {
     private let defaults = UserDefaults.standard
     private var observers: [Task<Void, Never>] = []
     private var observedActivities = Set<String>()
+    /// The update token the server last took from this phone (sent again on the next foreground when it did not).
+    private var reportedUpdateToken: String?
 
     private enum Key {
         static let enabled = "live-activity.enabled"
@@ -167,11 +169,15 @@ final class LiveActivityController: ObservableObject {
         await updateRunning { $0.islandLeft = patientID }
     }
 
-    /// The app came to the foreground: an activity iOS ended (or one swiped away long ago) comes back at once.
+    /// The app came to the foreground: extra activities end, the server gets the token of the one left (a start it
+    /// sent that the app could not answer), and an activity iOS ended (or one swiped away long ago) comes back at once.
     func appBecameActive() async {
         #if canImport(ActivityKit) && os(iOS)
         isBlockedBySystem = !ActivityAuthorizationInfo().areActivitiesEnabled
         guard isEnabled, apiClient != nil else { return }
+        if let kept = await keepNewestOnly(), let token = kept.pushToken?.hexString, token != reportedUpdateToken {
+            await reportUpdateToken(token, of: kept.id)
+        }
         await startIfNone()
         #endif
     }
@@ -210,13 +216,22 @@ final class LiveActivityController: ObservableObject {
         #endif
     }
 
-    private func send(_ change: LiveActivityChange) async {
-        guard let apiClient, let patientID else { return }
+    @discardableResult
+    private func send(_ change: LiveActivityChange) async -> Bool {
+        guard let apiClient, let patientID else { return false }
         do {
             try await apiClient.setLiveActivity(patientID: patientID, deviceID: deviceID, change: change)
+            return true
         } catch {
             NSLog("[LIVE-ACTIVITY] server update failed: %@", String(describing: error))
             errorMessage = "Nie udało się zapisać na serwerze (\(Self.reason(error))). Spróbuj ponownie."
+            return false
+        }
+    }
+
+    private func reportUpdateToken(_ token: String, of activityID: String) async {
+        if await send(LiveActivityChange(activityID: .set(activityID), updateToken: .set(token))) {
+            reportedUpdateToken = token
         }
     }
 
@@ -240,6 +255,7 @@ final class LiveActivityController: ObservableObject {
         observers.forEach { $0.cancel() }
         observers.removeAll()
         observedActivities.removeAll()
+        reportedUpdateToken = nil
     }
 
     #if canImport(ActivityKit) && os(iOS)
@@ -294,12 +310,16 @@ final class LiveActivityController: ObservableObject {
 
     private func startObserving() {
         guard observers.isEmpty else { return }
-        for activity in Activity<GlucoseActivityAttributes>.activities { observe(activity) }
+        // Running activities: extras end first, so the server never gets the token of one that is about to end.
+        observers.append(Task { [weak self] in
+            guard let self, let kept = await self.keepNewestOnly() else { return }
+            self.observe(kept)
+        })
         // Activities the server starts with push-to-start appear here, also while the app runs in the background.
         observers.append(Task { [weak self] in
             for await activity in Activity<GlucoseActivityAttributes>.activityUpdates {
-                await self?.observe(activity)
-                await self?.endAllBut(activity)
+                guard let self, let kept = await self.keepNewestOnly(preferring: activity) else { continue }
+                self.observe(kept)
             }
         })
         if #available(iOS 17.2, *) {
@@ -317,7 +337,7 @@ final class LiveActivityController: ObservableObject {
         let id = activity.id
         observers.append(Task { [weak self] in
             for await token in activity.pushTokenUpdates {
-                await self?.send(LiveActivityChange(activityID: .set(id), updateToken: .set(token.hexString)))
+                await self?.reportUpdateToken(token.hexString, of: id)
             }
         })
         observers.append(Task { [weak self] in
@@ -335,11 +355,23 @@ final class LiveActivityController: ObservableObject {
         await send(LiveActivityChange(activityID: .clear, updateToken: .clear))
     }
 
-    /// Only the newest activity stays (a push-to-start replaced the older one).
-    private func endAllBut(_ newest: Activity<GlucoseActivityAttributes>) async {
-        for activity in activities where activity.id != newest.id {
+    /// One activity stays: the one with the newest reading (`preferred`, the one that just appeared, on a tie: a
+    /// push-to-start replaced the older one). The rest end at once. More than one runs when the server's starts came
+    /// while the app could not answer them, e.g. a phone that restarted and stayed locked overnight (2026-11-24: a
+    /// stack of activities frozen on readings 3-4 h old under the live one).
+    @discardableResult
+    private func keepNewestOnly(preferring preferred: Activity<GlucoseActivityAttributes>? = nil) async -> Activity<GlucoseActivityAttributes>? {
+        let running = activities
+        guard running.count > 1 else { return running.first }
+        let newest = { (activity: Activity<GlucoseActivityAttributes>) in activity.content.state.newestReadingDate ?? .distantPast }
+        var kept = running[0]
+        for activity in running.dropFirst() where newest(activity) > newest(kept) { kept = activity }
+        if let preferred, running.contains(where: { $0.id == preferred.id }), newest(preferred) >= newest(kept) { kept = preferred }
+        NSLog("[LIVE-ACTIVITY] %d activities running, ending all but the newest", running.count)
+        for activity in running where activity.id != kept.id {
             await activity.end(nil, dismissalPolicy: .immediate)
         }
+        return kept
     }
 
     private func endAll() async {
@@ -357,7 +389,8 @@ final class LiveActivityController: ObservableObject {
 /// falling fast, site overdue), old (no reading for 25 min), empty (no readings, no IOB/COB), noisland ("Sama glukoza"
 /// in the island). Two patients (Zosia 122 ↗ and Kuba): two (Kuba 64 ↓, "Oboje", Zosia left), two-right (the same,
 /// Kuba left), two-closer ("Bliższe zagrożeniu": Kuba, low), two-closer-high (Kuba 268 ↑ vs Zosia 122: Kuba),
-/// two-old (Kuba without a reading for 25 min).
+/// two-old (Kuba without a reading for 25 min), two-wide / two-wide-left (the widest second patient, on the right or on
+/// the left: 285 with a double arrow, +18, a long name).
 enum LiveActivityFixture {
     static let environmentKey = "GLUCOMIND_LIVE_ACTIVITY_FIXTURE"
 
@@ -391,12 +424,14 @@ enum LiveActivityFixture {
             second = GlucoseActivityPatient(id: secondID, name: kuba, glucose: 268, direction: "FortyFiveUp", delta: 5, readingAt: t - 2 * 60, iob: 2.1)
         case "two-old":
             second = GlucoseActivityPatient(id: secondID, name: kuba, glucose: 143, direction: "Flat", delta: 0, readingAt: t - 25 * 60, iob: 0.8)
+        case "two-wide", "two-wide-left":
+            second = GlucoseActivityPatient(id: secondID, name: "Maksymilian Aleksander", glucose: 285, direction: "DoubleUp", delta: 18, readingAt: t - 12 * 60, iob: 12.85)
         default:
             second = GlucoseActivityPatient(id: secondID, name: kuba, glucose: 64, direction: "SingleDown", delta: -6, readingAt: t - 1 * 60, iob: 0.42)
         }
         let mode: LiveIslandMode = variant.hasPrefix("two-closer") ? .closer : .both
         return first.adding(second: second, firstID: firstID, firstName: DocsScreenshotNames.apply("Ania (podgląd)"), mode: mode,
-                            left: variant == "two-right" ? secondID : firstID)
+                            left: variant == "two-right" || variant == "two-wide-left" ? secondID : firstID)
     }
 
     private static func onePatient(variant: String, now: Date) -> GlucoseActivityState {

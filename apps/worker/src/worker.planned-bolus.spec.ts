@@ -38,13 +38,11 @@ function setup(options: { plans: PlannedBolusRecord[]; actions?: Array<Record<st
     markNotified: vi.fn().mockResolvedValue(true),
     resolve: vi.fn().mockImplementation(async (_p: string, id: string, to: string) => ({ ...plan({ id }), status: to, resolved_at: NOW })),
   } as any;
-  const postponed: string[] = [];
   const internals = worker as any;
   internals.plannedBolusRepository = store;
   internals.plannedBolusService = new PlannedBolusService({
     store,
     commands: { latestForPlannedBolus: vi.fn().mockResolvedValue(null) },
-    postponeWbtReminder: async (_p, _m, at) => { postponed.push(at); },
   });
   internals.mealRecordRepository = {
     findMealIdentityById: vi.fn().mockResolvedValue('identity-1'),
@@ -57,7 +55,7 @@ function setup(options: { plans: PlannedBolusRecord[]; actions?: Array<Record<st
       ?? (options.glucose !== undefined && options.glucoseAt !== undefined && options.glucoseAt < sinceIso ? [] : [{ at: options.glucoseAt ?? new Date(Date.parse(NOW) - 2 * 60_000).toISOString(), value: options.glucose ?? 160 }])),
     getLatestLoopStatus: vi.fn().mockResolvedValue(null),
   };
-  return { worker, store, pushNotificationService, postponed };
+  return { worker, store, pushNotificationService };
 }
 
 describe('WorkerService planned second parts of split boluses', () => {
@@ -91,8 +89,8 @@ describe('WorkerService planned second parts of split boluses', () => {
     expect(notified.store.markNotified).not.toHaveBeenCalled();
   });
 
-  it('settles a part given by hand (a bolus assigned to the meal as an addition near the due time) and moves the WBT reminder', async () => {
-    const { worker, store, pushNotificationService, postponed } = setup({
+  it('settles a part given by hand (a bolus assigned to the meal as an addition near the due time)', async () => {
+    const { worker, store, pushNotificationService } = setup({
       plans: [plan()],
       actions: [
         // An addition long before the due time (a dessert) does not count.
@@ -103,7 +101,6 @@ describe('WorkerService planned second parts of split boluses', () => {
     await worker.processPlannedBoluses(NOW);
     expect(store.resolve).toHaveBeenCalledWith(PATIENT, 'plan-1', 'GIVEN', { user_id: null, loop_action_id: 'la-part', insulin_u: 2.5 });
     expect(pushNotificationService.sendPlannedBolusReminder).not.toHaveBeenCalled();
-    expect(postponed).toEqual(['2026-10-20T14:31:00.000Z']);
   });
 
   it('a bolus that came with carbs (a dessert added to the meal) never settles the part (audit 2026-10-26)', async () => {

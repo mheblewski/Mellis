@@ -80,6 +80,11 @@ export interface BolusForecastChart {
   policy_version: string;
   /** The newest reading: every series starts there, one value per step. */
   start: string;
+  /**
+   * When the loop computed the forecast the baseline follows (baseline_source LOOP), else null. An app waiting for the
+   * loop to count a bolus it just gave compares this, not `start` (a new reading does not mean the loop recalculated).
+   */
+  loop_computed_at?: string | null;
   step_minutes: number;
   baseline_source: BolusForecastBaseline;
   /** Whether with_dose may be drawn at all (v7): LOOP_ONLY never has one. */
@@ -241,6 +246,7 @@ export function computeBolusForecast(input: BolusForecastInputs & {
   return {
     policy_version: version,
     start: line.start,
+    loop_computed_at: line.loop_computed_at,
     step_minutes: step,
     baseline_source: baselineSource,
     dose_line: fit.draw_dose_line ? 'MODEL' : 'LOOP_ONLY',
@@ -274,6 +280,8 @@ export function computeBolusForecast(input: BolusForecastInputs & {
 export function bolusChartBaseline(input: { now: Date; readings: GlucosePoint[]; prediction: LoopPrediction | null; horizon_minutes?: number; calibration?: BolusChartCalibration }): {
   start: string;
   start_ms: number;
+  /** The loop's calculation time when the line follows the loop (source LOOP), else null. */
+  loop_computed_at: string | null;
   glucose_mgdl: number;
   baseline: number[];
   baseline_source: BolusForecastBaseline;
@@ -309,7 +317,7 @@ export function bolusChartBaseline(input: { now: Date; readings: GlucosePoint[];
     change = () => 0;
   }
   const baseline = Array.from({ length: count }, (_, index) => clampGlucose(glucose.value + change(index * step)));
-  return { start: glucose.at, start_ms: startMs, glucose_mgdl: glucose.value, baseline, baseline_source: source, change, count, dose_lag_minutes: (input.now.getTime() - startMs) / 60_000 };
+  return { start: glucose.at, start_ms: startMs, loop_computed_at: source === 'LOOP' ? forecast.loop?.computed_at ?? null : null, glucose_mgdl: glucose.value, baseline, baseline_source: source, change, count, dose_lag_minutes: (input.now.getTime() - startMs) / 60_000 };
 }
 
 /**

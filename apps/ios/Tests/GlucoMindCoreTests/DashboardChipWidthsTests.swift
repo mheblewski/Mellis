@@ -38,6 +38,21 @@ final class DashboardChipWidthsTests: XCTestCase {
         XCTAssertEqual(widths.reduce(0, +), free, accuracy: 0.001)
     }
 
+    func testIOBIsNotCutBesideALongBasalPlan() {
+        // 8.12: "1,9…" beside "1,15 j/h, plan 0,45" — the needs fit in sum, the equal short chips did not.
+        let needs = [94.0, 67, 183]
+        XCTAssertGreaterThan(DashboardChipWidths.minimumTotal(needs: needs, free: 345), 345)
+        // So ViewThatFits takes the row without the plan.
+        XCTAssertEqual(DashboardChipWidths.idealTotal(needs: needs), 371)
+        let widths = DashboardChipWidths.widths(needs: needs, free: 345)
+        for (width, need) in zip(widths, needs) { XCTAssertGreaterThanOrEqual(width + 0.001, need) }
+        XCTAssertEqual(widths.reduce(0, +), 345, accuracy: 0.001)
+    }
+
+    func testMinimumTotalOfEqualChipsIsTheirNeeds() {
+        XCTAssertEqual(DashboardChipWidths.minimumTotal(needs: [86, 70, 90], free: free), 246)
+    }
+
     func testTwoChipsWithoutBasal() {
         XCTAssertEqual(DashboardChipWidths.widths(needs: [86, 62], free: free), [177, 177])
     }

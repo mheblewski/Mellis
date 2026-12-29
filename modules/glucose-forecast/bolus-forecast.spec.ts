@@ -59,6 +59,8 @@ describe('computeBolusForecast', () => {
     expect(chart).toMatchObject({ start: minutes(-1), step_minutes: 5, baseline_source: 'LOOP', dose_line: 'LOOP_ONLY', with_dose: null, total_with_dose: null, low_at: null });
     expect(chart.baseline).toHaveLength(BOLUS_FORECAST_POLICY.horizon_minutes / 5 + 1);
     expect(chart.baseline[0]).toBe(140);
+    // The loop's own calculation time: an app waiting for Trio to count a bolus compares this, not the reading's.
+    expect(chart.loop_computed_at).toBe(minutes(-1));
     // Trio's curve to 125, its last value held.
     expect(chart.baseline.slice(0, 4)).toEqual([140, 138, 136, 134]);
     expect(chart.baseline.at(-1)).toBe(125);
@@ -141,6 +143,7 @@ describe('computeBolusForecast', () => {
   it('carries the CGM trend for 30 minutes without a fresh loop forecast, then stays flat', () => {
     const chart = computeBolusForecast(inputs({ prediction: trio({ IOB: [140, 130] }, {}, minutes(-15)) }))!;
     expect(chart.baseline_source).toBe('CGM_TREND');
+    expect(chart.loop_computed_at).toBeNull();
     expect(chart.baseline[6]).toBe(chart.baseline.at(-1));
     expect(chart.baseline[6]).toBeLessThan(140);
   });

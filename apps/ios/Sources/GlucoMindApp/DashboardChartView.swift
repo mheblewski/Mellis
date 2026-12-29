@@ -129,6 +129,7 @@ struct ChartCard: View {
                         followsNow: scroll.live,
                         endOffsetShown: motion.endOffsetShown,
                         nowT: now.timeIntervalSince1970,
+                        mealT: viewModel.dashboard?.situation?.mealAt?.timeIntervalSince1970,
                         motion: motion,
                         futureShown: motion.futureShown,
                         curveShown: motion.curveShown,
@@ -680,6 +681,8 @@ private struct ChartPlot: View, Animatable {
     let followsNow: Bool
     var endOffsetShown: TimeInterval
     let nowT: TimeInterval
+    /// now-situation.v7: when the carbs of a "Za 15 min" bolus are due; drawn as "posiłek 12:49" past now.
+    var mealT: TimeInterval? = nil
     let motion: PredictionMotion
     var futureShown: Double
     var curveShown: Double
@@ -713,6 +716,7 @@ private struct ChartPlot: View, Animatable {
         Canvas { context, _ in
             ChartRenderer(
                 layout: layout, series: series, selectedT: selectedT, pops: pops, selectedGap: selectedGap, nowT: nowT,
+                mealT: mealT,
                 futureShown: futureShown,
                 curve: motion.curve(atMorph: morph), curveShown: curveShown,
                 plan: motion.plan, planShown: planShown
@@ -882,6 +886,7 @@ private struct ChartRenderer {
     var pops: [SelectionPop] = []
     var selectedGap: ChartGapSelection? = nil
     var nowT: TimeInterval = 0
+    var mealT: TimeInterval? = nil
     /// Each part of the prediction with how much of it shows, 0 to 1: see PredictionMotion.
     var futureShown = 0.0
     var curve: ChartPredictionLine? = nil
@@ -1215,6 +1220,7 @@ private struct ChartRenderer {
             let label = ruleContext.resolve(Text(PredictionExperimentText.nowLabel).font(.system(size: 9.5, weight: .semibold)).foregroundColor(.secondary))
             ruleContext.draw(label, at: CGPoint(x: nowX + 4, y: layout.y(180) + 3), anchor: .topLeading)
         }
+        drawMeal(&context, nowX: nowX)
         if let plan, planShown > 0 {
             var planContext = context
             planContext.opacity = min(planShown, 1)
@@ -1339,6 +1345,27 @@ private struct ChartRenderer {
             context.draw(halo, at: CGPoint(x: point.x + dx, y: point.y + dy), anchor: .bottom)
         }
         context.draw(context.resolve(Text(string).font(font).foregroundColor(color)), at: point, anchor: .bottom)
+    }
+
+    /// v7: the meal of a "Za 15 min" bolus past now: a dotted rule in the carbs' colour (dots, not the check's dashes)
+    /// and "posiłek 12:49" at the top, away from "teraz".
+    private func drawMeal(_ context: inout GraphicsContext, nowX: CGFloat) {
+        guard let mealT, mealT > nowT, futureShown > 0 else { return }
+        let plot = layout.plot
+        let x = layout.x(mealT)
+        guard x > nowX, x >= plot.minX, x <= plot.maxX + layout.trailingInset else { return }
+        var mealContext = context
+        mealContext.opacity = min(futureShown, 1)
+        var rule = Path()
+        rule.move(to: CGPoint(x: x, y: plot.minY))
+        rule.addLine(to: CGPoint(x: x, y: layout.laneTop))
+        mealContext.stroke(rule, with: .color(Self.carbText), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, dash: [0.1, 4]))
+        let time = Date(timeIntervalSince1970: mealT).formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
+        let label = mealContext.resolve(Text("posiłek \(time)").font(.system(size: 9.5, weight: .semibold)).foregroundColor(Self.carbText))
+        let size = label.measure(in: CGSize(width: 200, height: 20))
+        // Right of the rule when it fits, else left of it.
+        let right = x + 4 + size.width <= plot.maxX + layout.trailingInset
+        mealContext.draw(label, at: CGPoint(x: right ? x + 4 : x - 4, y: plot.minY + 2), anchor: right ? .topLeading : .topTrailing)
     }
 
     /// The carbs' orange, as the COB chip's fork.

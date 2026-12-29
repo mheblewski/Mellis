@@ -191,7 +191,9 @@ export class RescueCarbAlertService {
   /** What the Teraz screen reads from the alert. Never gets in the alert's way: a failure is only logged. */
   private async markSituation(patientId: string, alert: RescueAlertRecord, evaluation: RescueEvaluation, nowIso: string): Promise<void> {
     if (!isNowSituationEnabled() || !this.deps.store.markSituationFlags) return;
-    const lastTriggeredAt = evaluation.status === 'TRIGGER' ? nowIso : null;
+    // The time of the reading that flagged, not of this check: Teraz counts the readings after it, and a reading reaches
+    // the server up to a minute late, so the clock hid the next one and the warning came back.
+    const lastTriggeredAt = evaluation.status === 'TRIGGER' ? evaluation.glucose?.at ?? nowIso : null;
     const gramsSince = !alert.situation_grams_since && forecastGramsConditionHolds(evaluation.glucose?.value, evaluation.minutes_to_low, evaluation.confirmation === 'LOW_RISK_MODEL') ? nowIso : null;
     if (!lastTriggeredAt && !gramsSince) return;
     try {

@@ -11,6 +11,8 @@ import { localInstant, localParts } from '@modules/local-time/local-time';
  * - equipment (reservoir, pump battery, site): held, then checked again and sent fresh after the end;
  * - information (patterns, update, meal plan, handed-over settings, the comparison): held, sent as they were within
  *   2 h of the end;
+ * - "Pora na posiłek" (meal-time.v1, owner 2026-11-25): through quiet hours, time-sensitive, but only to the phones of
+ *   the caregiver who gave the bolus; the others' phones in quiet hours do not get it;
  * - everything else (boluses, WBT, reminders, answers): as before.
  */
 export const QUIET_HOURS_POLICY = {
@@ -55,6 +57,8 @@ export interface QuietPushContext {
   urgentLowSustained?: boolean;
   /** glucose_alert no_data: minutes without a reading. */
   noDataMinutes?: number;
+  /** meal_time: this phone belongs to the caregiver who gave the bolus. */
+  ownBolus?: boolean;
 }
 
 export type QuietDecision = 'send' | 'time_sensitive' | 'drop' | 'hold';
@@ -113,6 +117,8 @@ export function quietDecision(type: string, kind: string | null, settings: Quiet
       return lowWarning;
     case 'dose_given':
       return 'drop';
+    case 'meal_time':
+      return context.ownBolus ? 'time_sensitive' : 'drop';
     default:
       return heldGroup(type) ? 'hold' : 'send';
   }

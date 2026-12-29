@@ -58,6 +58,24 @@ describe('changeComparison', () => {
     expect(g.profile!.after.every(([, v]) => v === 130)).toBe(true);
   });
 
+  it('lists the minutes under 54 of each day, dated by the day the window starts (role review 2026-11-24)', () => {
+    const g = changeComparison(data(), '2026-11-11').groups![0];
+    // 20:00–20:20 at 50 = 4 readings = 20 min every day before; 23.10–5.11, then 7.11–10.11 after
+    expect(g.below54!.before).toHaveLength(14);
+    expect(g.below54!.before[0]).toEqual(['2026-10-23', 20]);
+    expect(g.below54!.before[13]).toEqual(['2026-11-05', 20]);
+    expect(g.below54!.after).toEqual([['2026-11-07', 0], ['2026-11-08', 0], ['2026-11-09', 0], ['2026-11-10', 0]]);
+  });
+
+  it('a day with too few readings has no minutes, not zero', () => {
+    const d = data();
+    const gapFrom = Date.UTC(2026, 9, 25, 17); const gapTo = Date.UTC(2026, 9, 26, 4);
+    d.readings = d.readings.filter(([ms]) => ms < gapFrom || ms >= gapTo);
+    const g = changeComparison(d, '2026-11-11').groups![0];
+    expect(g.below54!.before[2]).toEqual(['2026-10-25', null]);
+    expect(g.before.days).toBe(13);
+  });
+
   it('waits for a full day after the change and never pushes', () => {
     expect(changeComparison(data(), '2026-11-07').shown).toBe(false);
     const states = mergeStates([], [changeComparison(data(), '2026-11-11')], Date.UTC(2026, 10, 15, 17, 30));

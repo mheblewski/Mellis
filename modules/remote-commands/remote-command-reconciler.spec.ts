@@ -98,6 +98,33 @@ describe('a command from the Bolus tab', () => {
     expect(joined).toEqual([['a1', 'a0']]);
     expect(assigned).toEqual([]);
   });
+
+  it('joins the bolus to the meal after 15 refused retries, each naming the one before (2026-11-24)', async () => {
+    const refused = Array.from({ length: 15 }, (_, index) => command({
+      id: `r${index + 1}`, follows_command_id: index === 0 ? 'c0' : `r${index}`, carbs_g: 0, insulin_u: 0.4, status: 'REJECTED',
+      authorized_at: `2026-10-19T11:${String(58 + Math.floor(index / 10)).padStart(2, '0')}:${String((index % 10) * 5).padStart(2, '0')}.000Z`,
+    }));
+    const commands = [
+      command({ id: 'c0', status: 'PARTIAL', create_meal: true, carbs_g: 4, insulin_u: 0.4, loop_action_id: 'a0', meal_record_id: 'meal-0', authorized_at: '2026-10-19T11:57:00.000Z' }),
+      ...refused,
+      command({ id: 'c16', follows_command_id: 'r15', carbs_g: 0, insulin_u: 0.4 }),
+    ];
+    const { reconciler, assigned, joined } = setup(commands, [action({ carbs_g: null, bolus_units: 0.4 })]);
+    await reconciler.run('2026-10-19T12:01:00.000Z');
+    expect(joined).toEqual([['a1', 'a0']]);
+    expect(assigned).toEqual([]);
+    expect(commands.at(-1)).toMatchObject({ loop_action_id: 'a0', meal_record_id: 'meal-0' });
+  });
+
+  it('stops on a chain that loops back on itself', async () => {
+    const commands = [
+      command({ id: 'c0', follows_command_id: 'c1', status: 'REJECTED', carbs_g: 0, authorized_at: '2026-10-19T11:58:00.000Z' }),
+      command({ id: 'c1', follows_command_id: 'c0', carbs_g: 0 }),
+    ];
+    const { reconciler } = setup(commands, [action({ carbs_g: null })]);
+    await reconciler.run('2026-10-19T12:01:00.000Z');
+    expect(commands[1].loop_action_id).toBe('a1');
+  });
 });
 
 describe('a command from the Bolus tab ticked "Zapisz jako posiłek" (migration 089)', () => {

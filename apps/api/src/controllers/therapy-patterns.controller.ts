@@ -5,7 +5,7 @@ import { resolveHomeTimeZone } from '@shared/primitives/home-time-zone';
 import { DATABASE_POOL } from '@infra/db/database.tokens';
 import { PostgresGlucoMindRepository } from '@infra/db/postgres-glucomind.repository';
 import { localInstant, localParts } from '@modules/settings-insights/application/settings-insights-common';
-import { RETIRED_PATTERNS, THERAPY_PATTERNS_POLICY, type ChangeGroup } from '@modules/therapy-patterns/application/pattern-detectors';
+import { plural, RETIRED_PATTERNS, THERAPY_PATTERNS_POLICY, type ChangeGroup } from '@modules/therapy-patterns/application/pattern-detectors';
 import { canDismiss, isDismissed, isPatternKey, isPatternNew, PATTERN_ORDER, patternSummary, patternText, REPORT_ONLY, THERAPY_PATTERNS_STATE_POLICY, type PatternState } from '@modules/therapy-patterns/application/pattern-states';
 import { isTherapyPatternsEnabled } from '@modules/therapy-patterns/application/therapy-patterns-flag';
 import { therapyPatternsStore } from '@modules/therapy-patterns/application/therapy-patterns-store';
@@ -38,6 +38,43 @@ const CHANGE_ROWS: Array<{ key: 'very_low' | 'tbr' | 'tar' | 'tar250'; label: st
   { key: 'tar', label: 'Powyżej 180', digits: 0, minDiff: 3 },
   { key: 'tar250', label: 'Powyżej 250', digits: 1, minDiff: 1 },
 ];
+
+/**
+ * The strip under the mean lines (role review 2026-11-24, docs/product/change-card-lows-review.md): a bar per day with
+ * its minutes under 54 in the section's hours, and one sentence with the numbers. The mean line hides a few long lows
+ * ("0,4% → 1,4%" under a line that looks better); counted per day, not per hour, so they do not look random.
+ */
+export function below54Strip(hours: string, days: { before: Array<[string, number | null]>; after: Array<[string, number | null]> }) {
+  const counted = (rows: Array<[string, number | null]>) => rows.filter((r): r is [string, number] => r[1] !== null);
+  const before = counted(days.before); const after = counted(days.after);
+  const lowDays = (rows: Array<[string, number]>) => rows.filter(([, m]) => m > 0).length;
+  const total = (rows: Array<[string, number]>) => rows.reduce((s, [, m]) => s + m, 0);
+  const inDays = (n: number) => (n === 0 ? 'w żadnym dniu' : n === 1 ? 'w 1 dniu' : `w ${n} dniach`);
+  const minutes = (n: number) => `${n} ${plural(n, 'minuta', 'minuty', 'minut')}`;
+  const dm = (iso: string) => `${Number(iso.slice(8))}.${iso.slice(5, 7)}`;
+  const nb = lowDays(before); const na = lowDays(after);
+  const tb = total(before); const ta = total(after);
+  const sentences = nb === 0 && na === 0
+    ? ['W tych godzinach glukoza nie była poniżej 54 ani przed zmianą, ani po zmianie.']
+    : [`W tych godzinach glukoza była poniżej 54 ${inDays(nb)} przed zmianą i ${inDays(na)} po zmianie.`];
+  // The minutes only when they clearly differ: at least 15 min apart and one period at least twice the other.
+  const [lo, hi] = [Math.min(tb, ta), Math.max(tb, ta)];
+  if (hi - lo >= 15 && hi >= 2 * lo) {
+    sentences.push(lo === 0
+      ? `${ta > 0 ? 'Po zmianie' : 'Przed zmianą'} trwało to razem ${minutes(hi)}.`
+      : `Po zmianie trwało to razem ${minutes(ta)}, przed zmianą ${minutes(tb)}.`);
+    const longest = (ta >= tb ? after : before).reduce((a, b) => (b[1] > a[1] ? b : a));
+    sentences.push(`Najdłużej było ${dm(longest[0])}, ${minutes(longest[1])}.`);
+  }
+  const bars = (rows: Array<[string, number | null]>) => rows.map(([, m]) => m);
+  return {
+    title: `Minuty poniżej 54 w godzinach ${hours}, każdego dnia`,
+    // No bars when neither period had a reading under 54: the sentence says so.
+    before: nb + na > 0 ? bars(days.before) : [],
+    after: nb + na > 0 ? bars(days.after) : [],
+    sentence: sentences.join(' '),
+  };
+}
 
 export function changeTone(before: number, after: number, minDiff: number): 'BETTER' | 'WORSE' | null {
   const diff = after - before;
@@ -180,22 +217,25 @@ export class TherapyPatternsApi {
           { label: 'Czas poniżej 70', before: `${pl(g.before.tbr)}%`, after: `${pl(g.after.tbr)}%` },
         ];
       const windows = g.windows ?? [];
+      // Two smoothed mean lines on one chart (owner 2026-11-23), minutes from local midnight.
+      const chart = g.profile && windows.length && g.profile.before.length && g.profile.after.length
+        ? { from_minute: windows[0][0], to_minute: windows[windows.length - 1][1], before: g.profile.before, after: g.profile.after }
+        : null;
       return {
         title: `${own.map((c) => `${label(c.label)}: ${c.before} → ${c.after}`).join(' · ') || 'Zmiana'} (${direction})`,
         // The new card draws the setting small and its values large: "Przelicznik 18:00–24:00" / "7,1 → 6,8".
         changes: own.map((c) => ({ label: label(c.label), before: c.before, after: c.after })),
         direction: g.direction,
         direction_label: direction,
-        subtitle: `liczone w godzinach ${g.hours}${icr ? ', bo insulina z posiłku działa też po tych godzinach' : ''}`,
+        // The lines are a mean: they do not show a few long lows (role review 2026-11-24), the strip under them does.
+        subtitle: `${chart ? 'linie pokazują średnią ze wszystkich dni. Liczone' : 'liczone'} w godzinach ${g.hours}${icr ? ', bo insulina z posiłku działa też po tych godzinach' : ''}`,
         before_days: g.before.days,
         after_days: g.after.days,
         before_label: beforeLabel,
         after_label: afterLabel,
         rows,
-        // Two smoothed mean lines on one chart (owner 2026-11-23), minutes from local midnight.
-        chart: g.profile && windows.length && g.profile.before.length && g.profile.after.length
-          ? { from_minute: windows[0][0], to_minute: windows[windows.length - 1][1], before: g.profile.before, after: g.profile.after }
-          : null,
+        chart,
+        below54: g.below54 ? below54Strip(g.hours, g.below54) : null,
       };
     });
     const toned = sections.some((s) => s.rows.some((r) => 'tone' in r));

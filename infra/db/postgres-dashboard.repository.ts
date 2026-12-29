@@ -135,13 +135,18 @@ export class PostgresDashboardRepository {
    * Remote boluses the loop confirmed (fully or in part) since then, with who sent them, for Teraz's "Ewa 5 minut temu
    * podała bolus" (now-situation v4). The time is when the command went to the loop.
    */
-  async listRemoteBolusesSince(patientId: string, sinceIso: string): Promise<Array<{ at: string; units: number; carbs_g: number; status: 'SUCCEEDED' | 'PARTIAL'; by_user_id: string; by_name: string | null; by_gender: 'f' | 'm' | null }>> {
-    const result = await this.pool.query<{ at: Date | string; units: string | number; carbs_g: string | number; status: 'SUCCEEDED' | 'PARTIAL'; by_user_id: string; by_name: string | null; by_gender: string | null }>(
-      `SELECT COALESCE(c.sent_at, c.authorized_at) AS at, c.insulin_u AS units, c.carbs_g, c.status, c.user_id::text AS by_user_id,
+  async listRemoteBolusesSince(patientId: string, sinceIso: string): Promise<Array<{ at: string; units: number; carbs_g: number; status: 'SUCCEEDED' | 'PARTIAL'; carbs_at: string | null; later_carbs_g: number | null; by_user_id: string; by_name: string | null; by_gender: 'f' | 'm' | null }>> {
+    const result = await this.pool.query<{ at: Date | string; units: string | number; carbs_g: string | number; status: 'SUCCEEDED' | 'PARTIAL'; carbs_at: string | null; later_carbs_g: string | number | null; by_user_id: string; by_name: string | null; by_gender: string | null }>(
+      `SELECT COALESCE(c.sent_at, c.authorized_at) AS at, c.insulin_u AS units, c.carbs_g, c.status,
+              -- A bolus-only retry of a "Za 15 min" command whose carbs Trio kept (PARTIAL) waits for that meal.
+              COALESCE(c.context->>'carbs_at', CASE WHEN c.carbs_g = 0 THEN root.context->>'carbs_at' END) AS carbs_at,
+              CASE WHEN c.carbs_g = 0 AND root.context->>'carbs_at' IS NOT NULL THEN root.carbs_g END AS later_carbs_g,
+              c.user_id::text AS by_user_id,
               CASE WHEN u.display_name ~* '^(cognito:)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN NULL ELSE u.display_name END AS by_name,
               u.preferences->>'grammatical_gender' AS by_gender
        FROM remote_commands c
        JOIN users u ON u.id = c.user_id
+       LEFT JOIN remote_commands root ON root.id = c.follows_command_id AND root.patient_id = c.patient_id
        WHERE c.patient_id = $1::uuid AND c.insulin_u > 0 AND c.status IN ('SUCCEEDED', 'PARTIAL')
          AND COALESCE(c.sent_at, c.authorized_at) >= $2::timestamptz
        ORDER BY 1 ASC`,
@@ -152,6 +157,8 @@ export class PostgresDashboardRepository {
       units: Number(row.units),
       carbs_g: Number(row.carbs_g),
       status: row.status,
+      carbs_at: row.carbs_at && Number.isFinite(Date.parse(row.carbs_at)) ? new Date(row.carbs_at).toISOString() : null,
+      later_carbs_g: row.later_carbs_g === null ? null : Number(row.later_carbs_g),
       by_user_id: row.by_user_id,
       by_name: row.by_name,
       by_gender: row.by_gender === 'f' || row.by_gender === 'm' ? row.by_gender : null,

@@ -56,6 +56,17 @@ public struct NowSituation: Codable, Equatable {
         public let due_at: String
     }
 
+    /// now-situation.v7: the meal a "Za 15 min" bolus waits for, while its carbs are still ahead.
+    public struct Meal: Codable, Equatable {
+        public let at: String
+        public let carbs_g: Int
+
+        public init(at: String, carbs_g: Int) {
+            self.at = at
+            self.carbs_g = carbs_g
+        }
+    }
+
     /// The bar's one button (now-situation.v5): it only opens a screen, never sends anything.
     public struct Link: Codable, Equatable {
         /// MEAL_PLAN_ENTRY, CONVERSATION or MEAL (meal-eaten.v1: "Czy zjedzono cały posiłek?").
@@ -83,6 +94,8 @@ public struct NowSituation: Codable, Equatable {
     public let detail: String?
     public let action: Action?
     public let check: Check?
+    /// v7: the countdown's meal ("Posiłek za 12 min", "posiłek 12:49" on the chart); nil without one.
+    public let meal: Meal?
     /// Quiet states only: one of these stands under the sentence ("Linia dnia"). Absent means none.
     public let day_lines: [String]?
     /// The day line that is a light fact: drawn grey, as an extra (owner, 2026-11-08).
@@ -100,11 +113,11 @@ public struct NowSituation: Codable, Equatable {
     /// A situation older than this is not shown: its dose and words may no longer hold.
     public static let maxAge: TimeInterval = 5 * 60
 
-    static let knownSeconds: Set<String> = ["DOSE", "SOFT_DOSE", "FORECAST_DOSE", "GIVEN", "CHECK", "NO_READING"]
+    static let knownSeconds: Set<String> = ["DOSE", "SOFT_DOSE", "FORECAST_DOSE", "GIVEN", "CHECK", "NO_READING", "MEAL"]
     static let knownActions: Set<String> = ["GIVEN", "LOG_CARBS", "UNDO"]
     static let knownLinks: Set<String> = ["MEAL_PLAN_ENTRY", "CONVERSATION", "MEAL"]
 
-    public init(state: String, evaluated_at: String?, glucose: Glucose?, second: Second?, sentence: String, detail: String?, action: Action?, check: Check?, day_lines: [String]? = nil, light_fact: String? = nil, link: Link? = nil, linkSent: Bool = false) {
+    public init(state: String, evaluated_at: String?, glucose: Glucose?, second: Second?, sentence: String, detail: String?, action: Action?, check: Check?, meal: Meal? = nil, day_lines: [String]? = nil, light_fact: String? = nil, link: Link? = nil, linkSent: Bool = false) {
         self.state = state
         self.evaluated_at = evaluated_at
         self.glucose = glucose
@@ -113,6 +126,7 @@ public struct NowSituation: Codable, Equatable {
         self.detail = detail
         self.action = action
         self.check = check
+        self.meal = meal
         self.day_lines = day_lines
         self.light_fact = light_fact
         self.link = link
@@ -129,6 +143,7 @@ public struct NowSituation: Codable, Equatable {
         detail = try? container.decode(String.self, forKey: .detail)
         action = try? container.decode(Action.self, forKey: .action)
         check = try? container.decode(Check.self, forKey: .check)
+        meal = try? container.decode(Meal.self, forKey: .meal)
         day_lines = try? container.decode([String].self, forKey: .day_lines)
         light_fact = try? container.decode(String.self, forKey: .light_fact)
         link = try? container.decode(Link.self, forKey: .link)
@@ -235,6 +250,7 @@ public struct NowSituation: Codable, Equatable {
             detail: detail,
             action: action.flatMap { Self.knownActions.contains($0.kind) ? $0 : nil },
             check: check,
+            meal: meal,
             day_lines: day_lines,
             light_fact: light_fact,
             link: link.flatMap { Self.knownLinks.contains($0.kind) ? $0 : nil },
@@ -283,6 +299,24 @@ public struct NowSituation: Codable, Equatable {
             return "\(serverSentence[..<range.upperBound]) Mellis zapisze je za \(seconds) \(word)."
         }
         return "Węgle zostaną zapisane za \(seconds) \(word)."
+    }
+
+    /// The meal's time ("Za 15 min" on the Bolus tab); nil without one.
+    public var mealAt: Date? { meal.flatMap { DashboardDate.parse($0.at) } }
+
+    /// The meal's minutes left, counted here like the check's; nil without a countdown.
+    public func mealMinutesLeft(now: Date) -> Int? {
+        guard second?.kind == "MEAL", let due = mealAt, now < due else { return nil }
+        return max(1, Int((due.timeIntervalSince(now) / 60).rounded(.up)))
+    }
+
+    /// "12 minut", "1 minutę", "22 minuty": what VoiceOver reads for "12 min" (the short form is not declined).
+    public static func minutesSpoken(_ minutes: Int) -> String {
+        let lastTwo = minutes % 100
+        let last = minutes % 10
+        if minutes == 1 { return "1 minutę" }
+        if (2...4).contains(last) && !(12...14).contains(lastTwo) { return "\(minutes) minuty" }
+        return "\(minutes) minut"
     }
 
     /// The check's minutes left, counted here so it does not wait for a refresh; nil without a running check.

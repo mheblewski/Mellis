@@ -120,6 +120,7 @@
     "118_therapy_patterns.sql": "9c2df6322d9413d9e612a365969180dec4a367e635c17ed2ad3a58c8fb9102c3",
     "119_therapy_pattern_opens.sql": "dcef66bb3201c33a6977e729e7b536cbc043f0965991a7ba772b2973779c75e1",
     "120_latest_state_indexes.sql": "1252a4861f353f1ffd5846dc206504f5a2ce447bbb94708e44491ff048a4fb3b",
-    "121_quiet_hours.sql": "7fa714e8e22ce3499d458254bcff97c1ec0eefef2c40d36f3b8d3507e1ee8216"
+    "121_quiet_hours.sql": "7fa714e8e22ce3499d458254bcff97c1ec0eefef2c40d36f3b8d3507e1ee8216",
+    "123_meal_time_reminder.sql": "c920a9cbe78e30c33bf297b441c2ecd5b4e67874ad3cf0e1ce02038ea5072940"
   }
 }

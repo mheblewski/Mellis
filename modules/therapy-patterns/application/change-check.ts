@@ -55,7 +55,11 @@ export function changeWindows(changes: ProfileChange[], opposite: ProfileChange[
   return out;
 }
 
-interface PeriodStats { days: number; veryLowDays: number; veryLow: number; tbr: number; tar: number; tar250: number; profile: Array<[number, number]> }
+interface PeriodStats {
+  days: number; veryLowDays: number; veryLow: number; tbr: number; tar: number; tar250: number; profile: Array<[number, number]>;
+  /** Each day of the period: [local date, minutes under 54 in the window], null minutes when the day was not counted. */
+  minutesBelow54: Array<[string, number | null]>;
+}
 
 /**
  * The mean line for the card's chart: every 10 min of the window, the mean of all counted days' readings within ±40 min,
@@ -75,10 +79,11 @@ function meanProfile(points: Array<[number, number]>, windows: Array<[number, nu
   return out;
 }
 
-function periodStats(readings: Array<[number, number]>, firstDay: number, days: number, windows: Array<[number, number]>): PeriodStats {
+function periodStats(readings: Array<[number, number]>, firstDay: number, days: number, windows: Array<[number, number]>, dateOf: (ms: number) => string): PeriodStats {
   const expected = windows.reduce((s, [a, b]) => s + (b - a) / 5, 0);
   let counted = 0; let veryLowDays = 0; let n = 0; let below54 = 0; let below = 0; let above = 0; let above250 = 0;
   const points: Array<[number, number]> = [];
+  const minutesBelow54: Array<[string, number | null]> = [];
   for (let k = 0; k < days; k += 1) {
     const dayStart = firstDay + k * DAY;
     const values: Array<[number, number]> = [];
@@ -86,8 +91,12 @@ function periodStats(readings: Array<[number, number]>, firstDay: number, days: 
       const from = dayStart + a * MIN; const to = dayStart + b * MIN;
       for (const r of readings) if (r[0] >= from && r[0] < to) values.push(r);
     }
-    if (values.length < expected * C.minDayCoverage) continue;
+    // The window may pass midnight: it belongs to the day it starts on (owner 2026-11-24).
+    const date = dateOf(dayStart + 12 * 60 * MIN);
+    if (values.length < expected * C.minDayCoverage) { minutesBelow54.push([date, null]); continue; }
     counted += 1;
+    // Readings every 5 min, as the time shares above count them.
+    minutesBelow54.push([date, 5 * values.filter(([, v]) => v < 54).length]);
     values.sort((x, y) => x[0] - y[0]);
     // A level-2 low = at least 15 min under 54 (three readings in a row), as in the clinic report. Days with any low
     // under 70 were nearly all days in both periods (12 of 14, 4 of 4) and told nothing (review 2026-11-12).
@@ -104,7 +113,7 @@ function periodStats(readings: Array<[number, number]>, firstDay: number, days: 
     }
   }
   const pct = (x: number) => (n ? (100 * x) / n : 0);
-  return { days: counted, veryLowDays, veryLow: pct(below54), tbr: pct(below), tar: pct(above), tar250: pct(above250), profile: meanProfile(points, windows) };
+  return { days: counted, veryLowDays, veryLow: pct(below54), tbr: pct(below), tar: pct(above), tar250: pct(above250), profile: meanProfile(points, windows), minutesBelow54 };
 }
 
 /** What else may differ between the periods, whole days: boluses per meal (meal = carbs within 45 min) and carbs a day. */
@@ -143,9 +152,14 @@ export function changeComparison(data: WhatIfData, todayIso: string): PatternRes
   const groups: ChangeGroup[] = (['MORE', 'LESS'] as const).flatMap((direction) => {
     const windows = changeWindows(changes.filter((c) => changeDirection(c) === direction), changes.filter((c) => changeDirection(c) !== direction));
     if (!windows.length) return [];
-    const before = periodStats(readings, beforeStart, C.beforeDays, windows);
-    const after = periodStats(readings, afterStart, afterDays, windows);
-    return [{ direction, hours: fmtHours(windows), windows, before: round(before), after: round(after), profile: { before: before.profile, after: after.profile } }];
+    const dateOf = (ms: number) => loc(ms).date;
+    const before = periodStats(readings, beforeStart, C.beforeDays, windows, dateOf);
+    const after = periodStats(readings, afterStart, afterDays, windows, dateOf);
+    return [{
+      direction, hours: fmtHours(windows), windows, before: round(before), after: round(after),
+      profile: { before: before.profile, after: after.profile },
+      below54: { before: before.minutesBelow54, after: after.minutesBelow54 },
+    }];
   });
   const dayLabel = `${Number(day.slice(8))}.${day.slice(5, 7)}`;
   const what = changes.map((c) => `${c.setting} ${hhmm(c.fromMinute)}–${c.toMinute >= 1440 ? '24:00' : hhmm(c.toMinute)}: ${pl(c.before, c.digits)} → ${pl(c.after, c.digits)}`).join('; ');

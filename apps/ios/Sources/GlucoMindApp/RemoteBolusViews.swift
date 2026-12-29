@@ -122,8 +122,10 @@ struct RemoteBolusTabView: View {
         false
         #endif
     }
-    /// DANGER warnings to confirm before the slide sends (their row is short now, so the slide says them in full).
-    @State private var pendingDangerConfirmation: [BolusCheckItem]?
+    /// The one short sheet after the slide (bolus-short-warnings.v1): what to confirm, in one line.
+    @State private var warningSheet: BolusWarningSheet?
+    /// "Wpisz węglowodany" on it: the cursor goes to the carbs once it is closed.
+    @State private var focusCarbsAfterWarning = false
     /// One "calculating" state (bolus screen review 2026-11-14): the dose, the chart and the slider wait together; after
     /// 4 s the slider says the check takes longer than usual.
     @State private var calculatingLong = false
@@ -216,7 +218,7 @@ struct RemoteBolusTabView: View {
                     }
                     focusBeforeReminders = nil
                 }) {
-                    BolusReminderSheet(plan: $viewModel.reminderPlan, glucoseRisingNow: viewModel.glucoseRisingNow, glucoseFallingNow: viewModel.glucoseFallingNow)
+                    BolusReminderSheet(plan: $viewModel.reminderPlan, glucoseRisingNow: viewModel.glucoseRisingNow, glucoseFallingNow: viewModel.glucoseFallingNow, mealLater: viewModel.mealLater && (viewModel.carbsG ?? 0) > 0)
                         // One height from the start (it jumped between two while opening).
                         .presentationDetents([.medium])
                 }
@@ -244,12 +246,34 @@ struct RemoteBolusTabView: View {
                     }
                     .presentationDetents([.medium, .large])
                 }
-                .sheet(item: $notSentSheet) { card in
-                    BolusNotSentSheet(card: card, loop: loop) {
+                .sheet(item: $notSentSheet, onDismiss: focusCarbsIfAsked) { card in
+                    let next = currentWarning
+                    BolusNotSentSheet(card: card, next: next, name: PatientBadge.firstName(viewModel.flow.patientName)) { main in
+                        logWarning("refusal", button: main.code)
                         notSentSheet = nil
-                        withAnimation(.snappy(duration: 0.3)) { viewModel.applyCarbsFirst() }
+                        focusCarbsAfterWarning = main == .typeCarbs
+                        withAnimation(.snappy(duration: 0.3)) {
+                            if case .carbsFirst = main, card.offersCarbsFirst {
+                                viewModel.applyCarbsFirst()
+                            } else if let next {
+                                viewModel.apply(main, from: next)
+                            }
+                        }
                     } close: {
                         notSentSheet = nil
+                    }
+                }
+                .sheet(item: $warningSheet, onDismiss: focusCarbsIfAsked) { sheet in
+                    BolusWarningSheetView(sheet: sheet, name: PatientBadge.firstName(viewModel.flow.patientName)) {
+                        logWarning(sheet.reasons.first?.rawValue ?? "", button: sheet.main.code)
+                        warningSheet = nil
+                        focusCarbsAfterWarning = sheet.main == .typeCarbs
+                        withAnimation(.snappy(duration: 0.3)) { viewModel.apply(sheet.main, from: sheet) }
+                    } onRed: {
+                        giveDespite(sheet)
+                    } onBack: {
+                        logWarning(sheet.reasons.first?.rawValue ?? "", button: "back")
+                        warningSheet = nil
                     }
                 }
                 .sheet(item: $describeMealRoute, onDismiss: { refreshGivenMeal() }) { route in
@@ -372,7 +396,7 @@ struct RemoteBolusTabView: View {
     /// opens when the screen comes back, if its reading still holds).
     private func presentNotSentIfNew() {
         guard viewModel.isOnScreen, let card = viewModel.visibleNotSent, card.dataChanged, !viewModel.isLocked,
-              notSentSheetShownFor != card.id, notSentSheet == nil, !showsReminders else { return }
+              notSentSheetShownFor != card.id, notSentSheet == nil, warningSheet == nil, !showsReminders else { return }
         notSentSheetShownFor = card.id
         focused = nil
         notSentSheet = card
@@ -410,7 +434,7 @@ struct RemoteBolusTabView: View {
     private var tourConditions: BolusTour.StartConditions {
         BolusTour.StartConditions(
             setupGuideShowing: tourHost.setupGuideShowing(),
-            modalShowing: tourHost.modalShowing() || showsReminders || pendingDangerConfirmation != nil || viewModel.pendingLowGlucoseConfirmation,
+            modalShowing: tourHost.modalShowing() || showsReminders || warningSheet != nil,
             keyboardVisible: focused != nil || compact,
             sendInFlight: viewModel.isLocked || viewModel.flow.state == .sending || viewModel.flow.state == .checking || viewModel.waitingUntil != nil || viewModel.flow.retryAt != nil,
             onGiveSegment: segment == .give,
@@ -704,7 +728,7 @@ struct RemoteBolusTabView: View {
             try? await Task.sleep(nanoseconds: 350_000_000)
             guard !Task.isCancelled, !tourStillToCome, focused == nil, tour == nil, !viewModel.isLocked, viewModel.outcome == nil,
                   viewModel.retry == nil, !showsReminders, !showsHistory, !showsChecks, describeMealRoute == nil,
-                  pendingDangerConfirmation == nil, !viewModel.pendingLowGlucoseConfirmation else { return }
+                  warningSheet == nil else { return }
             focused = .carbs
         }
         .task {
@@ -812,21 +836,20 @@ struct RemoteBolusTabView: View {
                                 slide()
                             } onHolding: { holding in
                                 sliderTouched = holding
-                                viewModel.sliderHoldsDose = holding || pendingDangerConfirmation != nil
+                                viewModel.sliderHoldsDose = holding || warningSheet != nil
                             }
                             // A new slider after each attempt (sent, refused, data read again): the knob starts at the left again.
                             .id(slideResetKey)
                         }
                     }
-                    .lowGlucoseInsulinConfirmation(isPresented: $viewModel.pendingLowGlucoseConfirmation, insulin: viewModel.insulinU, warnings: viewModel.preview?.warnings ?? []) {
-                        viewModel.give(lowGlucoseConfirmed: true)
+                    // The send stopped at a reason the sheet had not shown (it came with a newer check).
+                    .onChange(of: viewModel.pendingLowGlucoseConfirmation) { _, asks in
+                        guard asks else { return }
+                        viewModel.pendingLowGlucoseConfirmation = false
+                        viewModel.sliderHoldsDose = true
+                        warningSheet = currentWarning
                     }
-                    .dangerWarningsConfirmation(pending: $pendingDangerConfirmation, insulin: viewModel.insulinU, lower: lowerDoseOffer, onLower: { _ in
-                        viewModel.selectDoseSegment(.calculator)
-                    }) {
-                        viewModel.give()
-                    }
-                    .onChange(of: pendingDangerConfirmation == nil) { _, closed in
+                    .onChange(of: warningSheet == nil) { _, closed in
                         viewModel.sliderHoldsDose = sliderTouched || !closed
                     }
                     .transition(.opacity)
@@ -1024,14 +1047,6 @@ struct RemoteBolusTabView: View {
     /// What the bar shows, for swapping it without a fade (its position still animates with the screen).
     private var doseBarContentKey: String {
         "\(String(describing: viewModel.doseSwitch?.selected))|\(viewModel.doseSwitchValues.map { "\($0.calculator)/\($0.icr)" } ?? "-")|\(viewModel.waitsForDose)|\(viewModel.insulinEdited)|\(viewModel.isCalculating)"
-    }
-
-    /// The calculator's dose when it is lower than the one on the form (offered in the warning's confirmation).
-    private var lowerDoseOffer: Double? {
-        guard let state = viewModel.doseSwitch, !state.addsCorrection, state.selected != .calculator,
-              let values = viewModel.doseSwitchValues, let insulin = viewModel.insulinU,
-              values.calculator < NSDecimalNumber(decimal: insulin).doubleValue - 1e-6 else { return nil }
-        return values.calculator
     }
 
     /// v4: "Teraz | Za 15 min", the reminders and "Zapisz" in one row under the slider; "Gotowe" at its end while typing.
@@ -1232,9 +1247,16 @@ struct RemoteBolusTabView: View {
         let current = checkSummary
         Group {
             if awaitingLoopAfterBolus {
-                HStack(spacing: 5) {
-                    ProgressView().controlSize(.mini)
-                    Text("\(loop.capitalized) przelicza po bolusie · linia ciągła sprzed bolusa")
+                // After 6 min no loader: the loop has not sent a forecast with the bolus (2026-11-24: a loader for
+                // up to 15 min read as a hang). The line under the chart says the same.
+                TimelineView(.periodic(from: .now, by: 30)) { timeline in
+                    let late = awaitingLoopAfterBolusSince.map { LoopAfterBolus.isLate(givenAt: $0, now: timeline.date) } ?? false
+                    HStack(spacing: 5) {
+                        if !late { ProgressView().controlSize(.mini) }
+                        Text(late ? "\(loop.capitalized) jeszcze nie \(loop.agree(m: "przysłał", f: "przysłała", n: "przysłało")) nowej prognozy · linia ciągła sprzed bolusa" : "\(loop.capitalized) przelicza po bolusie · linia ciągła sprzed bolusa")
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
                 }
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.secondary)
@@ -1297,10 +1319,8 @@ struct RemoteBolusTabView: View {
     private var awaitingLoopAfterBolus: Bool {
         guard case let .given(command)? = viewModel.outcome, command.insulin_u > 0,
               (viewModel.carbsG ?? 0) == 0, (viewModel.insulinU ?? 0) == 0,
-              let givenAt = command.answered_at.flatMap(ServerDate.parse) ?? ServerDate.parse(command.authorized_at),
-              Date().timeIntervalSince(givenAt) < 15 * 60 else { return false }
-        guard let start = viewModel.preview?.forecast.flatMap({ ServerDate.parse($0.start) }) else { return true }
-        return start < givenAt
+              let givenAt = command.answered_at.flatMap(ServerDate.parse) ?? ServerDate.parse(command.authorized_at) else { return false }
+        return LoopAfterBolus.waiting(forecast: viewModel.preview?.forecast, givenAt: givenAt, now: Date())
     }
 
     /// The checks of the amounts on screen (BolusCheckSummary): the chart's forecast, limits, blocks and warnings.
@@ -1323,18 +1343,51 @@ struct RemoteBolusTabView: View {
         )
     }
 
-    /// The slide: a DANGER warning on screen (only a short row now) is confirmed first, with its full text.
+    /// The short sheet for the form as it is now; nil: nothing to ask about.
+    private var currentWarning: BolusWarningSheet? {
+        let forecast = viewModel.preview?.forecast
+        return viewModel.warningSheet(
+            summary: checkSummary,
+            loopLowAt: forecast?.isLoopOnly == true && !awaitingLoopAfterBolus ? forecast?.lowDate : nil,
+            loopGenitive: loopSystem.names.genitive
+        )
+    }
+
+    /// The slide: a danger on screen is asked about once, on one short sheet, before anything is sent.
     private func slide() {
         guard tour == nil else { return }
         focused = nil
         sentForecast = viewModel.previewMatchesScreen ? viewModel.preview?.forecast : nil
-        let dangers = checkSummary.confirmations
-        if dangers.isEmpty {
+        // The check on screen is not for these amounts (a dose counted on this phone): the server checks it.
+        guard viewModel.previewMatchesScreen, let sheet = currentWarning, !viewModel.silencesWarning(sheet) else {
             viewModel.give()
-        } else {
-            viewModel.sliderHoldsDose = true
-            pendingDangerConfirmation = dangers
+            return
         }
+        viewModel.sliderHoldsDose = true
+        warningSheet = sheet
+    }
+
+    /// The red button. A check that came meanwhile with something this sheet did not say is shown first.
+    private func giveDespite(_ sheet: BolusWarningSheet) {
+        let current = viewModel.previewMatchesScreen ? currentWarning : nil
+        guard sheet.covers(current) else {
+            warningSheet = current
+            return
+        }
+        logWarning(sheet.reasons.first?.rawValue ?? "", button: "give")
+        warningSheet = nil
+        viewModel.give(lowGlucoseConfirmed: sheet.confirmsLow, pumpChecked: sheet.confirmsPump)
+    }
+
+    private func focusCarbsIfAsked() {
+        guard focusCarbsAfterWarning else { return }
+        focusCarbsAfterWarning = false
+        focused = .carbs
+    }
+
+    /// Which reason, which button: codes only, in this phone's diagnostic log.
+    private func logWarning(_ reason: String, button: String) {
+        DiagnosticLog.shared.record(.remote, "bolus_warning", ["reason": reason, "button": button])
     }
 
     private func retryBanner(_ retry: RemoteBolusRetryTarget) -> some View {
@@ -1466,6 +1519,8 @@ struct RemoteBolusTabView: View {
         // Described already, joined to the earlier meal here, or merged away elsewhere: nothing left to describe.
         guard mealAttach.needsDescription else { return nil }
         let mealID = viewModel.describableMealID
+        // Linked without a meal: no meal will come, so no button waits for one.
+        if mealID == nil, viewModel.givenMealNotComing { return nil }
         return BolusOutcomeAction(
             title: "Opisz posiłek",
             systemImage: "bubble.left.fill",
@@ -1679,12 +1734,12 @@ struct RemoteBolusTabView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(on ? "Przypomnienia: \(plan.chipText(from: Date()))" : "Przypomnij")
-        .accessibilityHint("WBT albo kolejna dawka po tym bolusie")
+        .accessibilityHint(viewModel.mealLater ? "Posiłek, WBT albo kolejna dawka po tym bolusie" : "WBT albo kolejna dawka po tym bolusie")
     }
 
     private var slideResetKey: String {
         // The low-glucose step closing (cancelled or confirmed) puts the knob back too.
-        "\(viewModel.recentCommands.count)|\(String(describing: viewModel.flow.state))|\(viewModel.slideNotice ?? "")|\(viewModel.notSent?.id.uuidString ?? "")|\(outcomeKey)|\(viewModel.pendingLowGlucoseConfirmation)|\(pendingDangerConfirmation != nil)"
+        "\(viewModel.recentCommands.count)|\(String(describing: viewModel.flow.state))|\(viewModel.slideNotice ?? "")|\(viewModel.notSent?.id.uuidString ?? "")|\(outcomeKey)|\(warningSheet != nil)"
     }
 
     /// The slider waits for the check of what is on screen: in colour, the knob off, "Liczę dawkę…".
@@ -1736,6 +1791,7 @@ struct RemoteBolusTabView: View {
         guard viewModel.flow.state != .checking, (viewModel.insulinU ?? 0) > 0 || (viewModel.carbsG ?? 0) > 0 else { return nil }
         // v4: the warning the slide goes past on the second line, with whom it is for.
         let name = PatientBadge.firstName(viewModel.flow.patientName).map { "dla: \($0)" }
+        if viewModel.carbsFirst != nil { return ["insulina później", name].compactMap { $0 }.joined(separator: " · ") }
         if sliderWarns, viewModel.outcome == nil {
             let why = checkSummary.confirmations.contains { $0.id == "forecast-low" } ? "mimo prognozy poniżej 70" : "mimo ostrzeżenia"
             return [why, name].compactMap { $0 }.joined(separator: " · ")
@@ -2364,7 +2420,7 @@ struct BolusForecastCard: View {
                     } else if afterBolus {
                         // One text from the first frame after "Podano" (it said "Liczę prognozę" first).
                         TimelineView(.periodic(from: .now, by: 30)) { timeline in
-                            let late = afterBolusSince.map { timeline.date.timeIntervalSince($0) > 6 * 60 } ?? false
+                            let late = afterBolusSince.map { LoopAfterBolus.isLate(givenAt: $0, now: timeline.date) } ?? false
                             HStack(spacing: 5) {
                                 if !late { ProgressView().controlSize(.mini) }
                                 Text(late ? "\(loop.capitalized) jeszcze nie \(loop.agree(m: "przysłał", f: "przysłała", n: "przysłało")) nowej prognozy" : "\(loop.capitalized) przelicza po bolusie")
@@ -2428,7 +2484,7 @@ struct BolusForecastCard: View {
             }
             if afterBolus, !compact {
                 TimelineView(.periodic(from: .now, by: 30)) { timeline in
-                    let late = afterBolusSince.map { timeline.date.timeIntervalSince($0) > 6 * 60 } ?? false
+                    let late = afterBolusSince.map { LoopAfterBolus.isLate(givenAt: $0, now: timeline.date) } ?? false
                     HStack(spacing: 5) {
                         if !late { ProgressView().controlSize(.mini) }
                         Text(late ? "\(loop.capitalized) jeszcze nie \(loop.agree(m: "przysłał", f: "przysłała", n: "przysłało")) nowej prognozy" : "\(loop.capitalized) przelicza po bolusie · linia ciągła sprzed bolusa")
@@ -4138,50 +4194,6 @@ struct SlideToConfirm: View {
 }
 
 extension View {
-    /// The separate step before insulin while glucose is below 70 or a low is near (dose-calculator.v1): the caregiver
-    /// confirms it on its own, with a button that names what it does; cancelling sends nothing.
-    /// A DANGER warning on the Bolus tab (dose above the data, the same meal twice …): its headline and full text, then
-    /// "Podaj mimo to". The server still gets the warnings acknowledged as before; only this question is new (1.0.5).
-    func dangerWarningsConfirmation(pending: Binding<[BolusCheckItem]?>, insulin: Decimal?, lower: Double? = nil, onLower: @escaping (Double) -> Void = { _ in }, onConfirm: @escaping () -> Void) -> some View {
-        let items = pending.wrappedValue ?? []
-        return alert(
-            items.first?.headline ?? "Ostrzeżenie",
-            isPresented: Binding(get: { pending.wrappedValue != nil }, set: { if !$0 { pending.wrappedValue = nil } })
-        ) {
-            Button(insulin.map { "Podaj \(RemoteCommandFormat.units($0)) j mimo to" } ?? "Podaj mimo to", role: .destructive) {
-                pending.wrappedValue = nil
-                onConfirm()
-            }
-            // v4: the calculator's lower dose one tap away (it goes on the form, nothing is sent).
-            if let lower {
-                Button("Zmień na \(RemoteCommandFormat.units(lower)) j") {
-                    pending.wrappedValue = nil
-                    onLower(lower)
-                }
-            }
-            Button("Anuluj", role: .cancel) { pending.wrappedValue = nil }
-        } message: {
-            Text(items.map(\.fullText).joined(separator: "\n\n"))
-        }
-    }
-
-    /// The separate step after the slide: insulin while low, or (scenario D22) after a remote bolus that may have gone,
-    /// the pump's bolus history checked first.
-    func lowGlucoseInsulinConfirmation(isPresented: Binding<Bool>, insulin: Decimal?, warnings: [RemoteCommandNotice] = [], onConfirm: @escaping () -> Void) -> some View {
-        let unconfirmed = warnings.first { $0.code == "UNCONFIRMED_REMOTE_BOLUS" }
-        let low = warnings.contains { $0.code == "INSULIN_WHILE_LOW" } || unconfirmed == nil
-        return alert(low ? "Glukoza jest niska" : "Sprawdź historię bolusów w pompie", isPresented: isPresented) {
-            Button("Anuluj", role: .cancel) {}
-            Button(low ? "Podaj insulinę mimo niskiej glukozy" : "Sprawdziłem: tamtego bolusa nie ma, podaj", role: .destructive, action: onConfirm)
-        } message: {
-            if low {
-                Text("Najpierw podaj węglowodany. Insulina teraz\(insulin.map { " (\(RemoteCommandFormat.units($0)) j)" } ?? "") pogłębi niedocukrzenie. Podaj ją tylko, jeśli na pewno tego chcesz.\(unconfirmed.map { "\n\n\($0.message)" } ?? "")")
-            } else {
-                Text("\(unconfirmed?.message ?? "") Podaj teraz tylko wtedy, gdy w historii pompy tamtego bolusa nie ma.")
-            }
-        }
-    }
-
     /// Presents the confirmation of a remote command started from this screen and shows why one could not be opened.
     /// `onFinished(sent)` runs after [Podaj] (true when the push left the phone).
     func remoteBolusConfirmation(flow: RemoteBolusFlow, showsFailureAlert: Bool = false, onFinished: @escaping (Bool) -> Void = { _ in }) -> some View {
@@ -4279,13 +4291,26 @@ private struct RemoteBolusConfirmationHost: ViewModifier {
     @ObservedObject var flow: RemoteBolusFlow
     let showsFailureAlert: Bool
     let onFinished: (Bool) -> Void
-    /// Insulin while glucose is below 70 or a low is near: asked separately before Face ID.
-    @State private var asksLowGlucose = false
+    /// Insulin while low, or after a bolus that may have gone: the short sheet before Face ID.
+    @State private var warningSheet: BolusWarningSheet?
     @State private var lowStepClosed = 0
 
-    private func send(lowGlucoseConfirmed: Bool) {
+    /// The card's amounts are changed on its own confirmation: this sheet only goes back or gives.
+    private func warning(for confirmation: RemoteBolusConfirmation) -> BolusWarningSheet? {
+        let context = confirmation.preview.context
+        return BolusWarningSheet.make(BolusWarningSheet.Input(
+            insulinU: NSDecimalNumber(decimal: confirmation.insulinU).doubleValue,
+            carbsG: confirmation.carbsG,
+            warnings: confirmation.preview.warnings.filter(\.needsSeparateConfirmation),
+            glucose: context.glucose,
+            glucoseAgeMinutes: context.glucose.flatMap { ServerDate.parse($0.observed_at) }.map { max(0, Int(Date().timeIntervalSince($0) / 60)) },
+            canChangeForm: false
+        ))
+    }
+
+    private func send(_ sheet: BolusWarningSheet? = nil) {
         Task {
-            await flow.confirm(lowGlucoseConfirmed: lowGlucoseConfirmed)
+            await flow.confirm(lowGlucoseConfirmed: sheet?.confirmsLow ?? false, pumpChecked: sheet?.confirmsPump ?? false)
             if case .sent = flow.state { onFinished(true) } else { onFinished(false) }
         }
     }
@@ -4318,22 +4343,29 @@ private struct RemoteBolusConfirmationHost: ViewModifier {
                         onAcknowledge: { flow.acceptBolusAcknowledgement() },
                         onConfirm: {
                             if flow.confirmationNeedsLowGlucoseStep {
-                                asksLowGlucose = true
+                                warningSheet = warning(for: confirmation)
                             } else {
-                                send(lowGlucoseConfirmed: false)
+                                send()
                             }
                         },
                         onCancel: { flow.cancel() },
                         onUpdate: { carbs, insulin in await flow.update(carbsG: carbs, insulinU: insulin) },
                         slideResetToken: lowStepClosed
                     )
-                    .lowGlucoseInsulinConfirmation(isPresented: $asksLowGlucose, insulin: confirmation.insulinU, warnings: confirmation.preview.warnings) {
-                        send(lowGlucoseConfirmed: true)
+                    .sheet(item: $warningSheet) { sheet in
+                        BolusWarningSheetView(sheet: sheet, name: PatientBadge.firstName(flow.patientName)) {
+                            warningSheet = nil
+                        } onRed: {
+                            warningSheet = nil
+                            send(sheet)
+                        } onBack: {
+                            warningSheet = nil
+                        }
                     }
                 }
             }
-            .onChange(of: asksLowGlucose) { _, open in
-                if !open { lowStepClosed += 1 }
+            .onChange(of: warningSheet == nil) { _, closed in
+                if closed { lowStepClosed += 1 }
             }
             // An open confirmation closes for a notification; a command being sent is never interrupted (the app
             // waits with the notification's screen until it is sent, see AppContainer.open).
@@ -4667,6 +4699,8 @@ struct BolusReminderSheet: View {
     @Binding var plan: BolusReminderPlan
     let glucoseRisingNow: Bool
     var glucoseFallingNow = false
+    /// "Za 15 min" is on: "Pora na posiłek" can be set (meal-time.v1).
+    var mealLater = false
     @Environment(\.dismiss) private var dismiss
     @State private var customMinutes = 45
     @State private var showsCustom = false
@@ -4678,6 +4712,14 @@ struct BolusReminderSheet: View {
                     Text("Można zaznaczyć więcej niż jedno.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+                    // meal-time.v1 (owner 2026-11-25): only with "Za 15 min"; the push comes when the carbs are due.
+                    if mealLater {
+                        row(
+                            icon: "fork.knife", color: .orange, title: "Posiłek za \(RemoteBolusViewModel.mealLaterMinutes) min",
+                            detail: "Przypomnienie o \(BolusReminderPlan.clock(Date().addingTimeInterval(TimeInterval(RemoteBolusViewModel.mealLaterMinutes * 60)), calendar: .current))",
+                            isOn: plan.mealTime
+                        ) { plan.mealTime.toggle() }
+                    }
                     row(
                         icon: "W", color: .green, title: "WBT za 2,5 h",
                         detail: "ok. \(BolusReminderPlan.clock(Date().addingTimeInterval(TimeInterval(BolusReminderPlan.wbtMinutes * 60)), calendar: .current))",
@@ -4825,107 +4867,7 @@ private extension String {
 }
 
 
-extension BolusForecastChart {
-    /// The dose on the form is carbs / ICR's own (no excess): its dashed line is the loop's line itself, drawn so a dose
-    /// on the form always has its line (review 2026-11-14).
-    var drawsDoseLineOverLoop: Bool {
-        isLoopOnly && excessLine == nil && baseline_source == "LOOP" && insulin_u > 0 && carbs_g > 0 && baseline.count >= 2
-    }
-}
-
-
 // MARK: - Not sent (bolus-not-sent.v1, owner 2026-11-19)
-
-/// The refusal as a sheet over the form (owner 2026-11-19: the Bolus screen has enough on it): that nothing went to the
-/// loop, why, the risk in red, then "Najpierw węglowodany" and the way back to the slider. The form underneath is untouched.
-struct BolusNotSentSheet: View {
-    let card: BolusNotSent
-    let loop: LoopSystemNames
-    let carbsFirst: () -> Void
-    let close: () -> Void
-    @State private var height: CGFloat = 380
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(card.title).font(.title3.weight(.bold))
-            (Text("Nic nie zostało wysłane do \(loop.genitive).").bold()
-                + Text(" Przesuń suwak świadomie po przeczytaniu poniższego komunikatu.").foregroundStyle(.secondary))
-                .font(.body)
-                .fixedSize(horizontal: false, vertical: true)
-            if card.why != nil || card.risk != nil {
-                VStack(alignment: .leading, spacing: 8) {
-                    if let why = card.why {
-                        (Text("Dlaczego? ").bold() + Text(why))
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    if let risk = card.risk {
-                        Text(risk)
-                            .fontWeight(.bold)
-                            .foregroundStyle(DashboardPalette.red)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                .font(.body)
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.secondary.opacity(0.1)))
-            }
-            VStack(spacing: 10) {
-                if card.offersCarbsFirst {
-                    BolusCarbsFirstButton(carbsG: card.carbsG, action: carbsFirst)
-                }
-                Button(action: close) {
-                    Text("Wróć do bolusa")
-                        .font(.body.weight(.semibold))
-                        .frame(maxWidth: .infinity, minHeight: 48)
-                        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.secondary.opacity(0.14)))
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(.top, 2)
-        }
-        .padding(.horizontal, 20)
-        .padding(.top, 26)
-        .padding(.bottom, 12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        // The content's own height, not the sheet's: measured inside the sheet's height, the heading was cut off
-        // whenever the text needed more than the first guess (larger text, a longer reason).
-        .fixedSize(horizontal: false, vertical: true)
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
-        .frame(maxHeight: .infinity, alignment: .top)
-        .presentationDetents([.height(height)])
-        .presentationDragIndicator(.visible)
-        .accessibilityAction(.escape, close)
-    }
-}
-
-/// "Najpierw węglowodany": the calmer way; it changes only the form.
-struct BolusCarbsFirstButton: View {
-    let carbsG: Int
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            VStack(spacing: 2) {
-                Text("Najpierw węglowodany")
-                    .font(.body.weight(.bold))
-                    .foregroundStyle(BolusReminderStyle.tint)
-                Text("\(carbsG) g teraz, insulina, gdy glukoza przestanie spadać")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-            }
-            .padding(.vertical, 10)
-            .padding(.horizontal, 14)
-            .frame(maxWidth: .infinity, minHeight: 48)
-            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(BolusReminderStyle.tint.opacity(0.16)))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityHint("Zmienia tylko formularz: insulina 0, przypomnienie, gdy glukoza przestanie spadać. Wysyła suwak.")
-    }
-}
 
 /// Above the slider once the sheet is closed: the refusal in one line, a tap opens it again.
 struct BolusNotSentLine: View {

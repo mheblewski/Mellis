@@ -137,7 +137,7 @@ describePostgres('meal WBT conversations (postgres)', { timeout: 120_000 }, () =
       return id;
     }
 
-    it('follows the meal earlier and later but keeps a split part\'s postponement', async () => {
+    it('follows the meal earlier and later', async () => {
       const repo = new RepositoryClass(pool);
       const { followWbtRemindersToMealStart } = await import('./postgres-meal-wbt.repository');
       const mealId = await meal([at(-30)]);
@@ -150,11 +150,6 @@ describePostgres('meal WBT conversations (postgres)', { timeout: 120_000 }, () =
       await pool.query(`SET session_replication_role = DEFAULT`);
       await followWbtRemindersToMealStart(pool, patientId, [mealId], now);
       expect((await repo.getReminder(patientId, mealId))?.remind_at).toBe(at(90));
-
-      // A split part postponed it; the macros' write keeps that, and so does the meal moving earlier still.
-      await repo.postponeReminder(patientId, mealId, at(200));
-      await repo.setAutoReminder({ patientId, mealRecordId: mealId, enabled: true, remindAt: at(90), now });
-      expect(await repo.getReminder(patientId, mealId)).toMatchObject({ remind_at: at(200), not_before: at(200), status: 'SCHEDULED' });
 
       // The caregiver's own switch follows the meal too (its ON CONFLICT used to keep the old time).
       const other = await meal([at(-10)]);

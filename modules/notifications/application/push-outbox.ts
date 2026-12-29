@@ -14,6 +14,8 @@ export type PushOutboxRequest =
   | { kind: 'dose_given'; input: WithoutToken<Parameters<PushNotificationService['sendDoseGiven']>[0]> }
   /** Before a planned meal, or about one with no dose (meal-plan.v1): only the phones with "Przed posiłkami" on. */
   | { kind: 'meal_plan'; input: WithoutToken<Parameters<PushNotificationService['sendMealPlanReminder']>[0]> }
+  /** "Pora na posiłek" (meal-time.v1): every phone, but in its quiet hours only the bolus giver's (sender_user_id). */
+  | { kind: 'meal_time'; sender_user_id: string; input: WithoutToken<Parameters<PushNotificationService['sendMealTimeReminder']>[0]> }
   /** A remote settings package for one person (1.0.5): only that person's phones get it (to_user_id). */
   | { kind: 'remote_settings_handoff'; to_user_id: string; input: WithoutToken<Parameters<PushNotificationService['sendRemoteSettingsHandoff']>[0]> };
 
@@ -45,6 +47,7 @@ export interface PushOutboxDevice {
 }
 
 export type PushOutboxSender = Pick<PushNotificationService, 'sendWbtReminder' | 'sendPlannedBolusReminder' | 'sendCareReminder' | 'sendDoseGiven' | 'sendMealPlanReminder'>
+  & Partial<Pick<PushNotificationService, 'sendMealTimeReminder'>>
   & Partial<Pick<PushNotificationService, 'sendRemoteSettingsHandoff'>>
   & Partial<Pick<PushNotificationService, 'recordQueuedReminder'>>;
 
@@ -138,7 +141,7 @@ export class PushOutbox {
     for (const device of devices) {
       if (already.has(device.push_token)) continue;
       try {
-        await this.send(item.request, device.push_token);
+        await this.send(item.request, device);
         delivered += 1;
         await store?.markDelivered(item.id, device.push_token).catch(() => undefined);
       } catch (error) {
@@ -168,7 +171,8 @@ export class PushOutbox {
     return { delivered, devices: devices.length, retrying };
   }
 
-  private send(request: PushOutboxRequest, pushToken: string): Promise<void> {
+  private send(request: PushOutboxRequest, device: PushOutboxDevice): Promise<void> {
+    const pushToken = device.push_token;
     switch (request.kind) {
       case 'wbt_reminder':
         return this.deps.push.sendWbtReminder({ ...request.input, pushToken });
@@ -180,6 +184,9 @@ export class PushOutbox {
         return this.deps.push.sendDoseGiven({ ...request.input, pushToken });
       case 'meal_plan':
         return this.deps.push.sendMealPlanReminder({ ...request.input, pushToken });
+      case 'meal_time':
+        if (!this.deps.push.sendMealTimeReminder) return Promise.resolve();
+        return this.deps.push.sendMealTimeReminder({ ...request.input, pushToken }, { quiet: { ownBolus: !!device.user_id && device.user_id === request.sender_user_id } });
       case 'remote_settings_handoff':
         if (!this.deps.push.sendRemoteSettingsHandoff) return Promise.resolve();
         return this.deps.push.sendRemoteSettingsHandoff({ ...request.input, pushToken });

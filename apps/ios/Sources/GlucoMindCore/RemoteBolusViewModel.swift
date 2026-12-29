@@ -381,11 +381,11 @@ public final class RemoteBolusFlow: ObservableObject {
         confirmation.insulinU > 0 && confirmation.preview.warnings.contains(where: \.needsSeparateConfirmation)
     }
 
-    public func confirm(lowGlucoseConfirmed: Bool = false) async {
+    public func confirm(lowGlucoseConfirmed: Bool = false, pumpChecked: Bool = false) async {
         guard let confirmation, confirmation.canConfirm, confirmationIsCurrent, retryAt == nil else { return }
         refreshBolusAcknowledgement()
         guard bolusAcknowledged else { return }
-        if confirmationNeedsLowGlucoseStep && !lowGlucoseConfirmed { return }
+        if confirmation.insulinU > 0, confirmation.preview.warnings.needsStep(lowGlucoseConfirmed: lowGlucoseConfirmed, pumpChecked: pumpChecked) { return }
         if confirmation.draftBase.proposalExpired(at: now()) {
             self.confirmation = nil
             expire(confirmation.draftBase)
@@ -398,7 +398,8 @@ public final class RemoteBolusFlow: ObservableObject {
         self.confirmation = nil
         state = .sending
         var draft = confirmation.draft
-        draft.lowGlucoseConfirmed = lowGlucoseConfirmed && confirmationNeedsLowGlucoseStepFor(confirmation)
+        draft.lowGlucoseConfirmed = lowGlucoseConfirmed && confirmation.insulinU > 0 && confirmation.preview.warnings.asksAboutLow
+        draft.pumpChecked = pumpChecked && confirmation.insulinU > 0 && confirmation.preview.warnings.asksAboutPump
         switch await makeSender().send(draft) {
         case let .sent(command):
             state = .sent(command)
@@ -532,14 +533,21 @@ public final class RemoteBolusViewModel: ObservableObject {
     /// the bolus (bolus-forecast.v3).
     @Published public var mealLater = false {
         // The caregiver's own change of the meal time: the dose of that time's ICR comes with its check.
-        didSet { if mealLater != oldValue { fillQuickDose(); schedulePreview() } }
+        didSet {
+            guard mealLater != oldValue else { return }
+            // "Pora na posiłek" belongs to "Za 15 min": ticked with it (owner 2026-12-08, a meal time missed without
+            // the push), back to "Teraz" it goes. The caregiver may untick it before sending.
+            if reminderPlan.mealTime != mealLater { reminderPlan.mealTime = mealLater }
+            fillQuickDose()
+            schedulePreview()
+        }
     }
     public static let mealLaterMinutes = 15
     /// "Przypomnij": what to remind about after this bolus (Bolus tab sends only; cleared with the form). A reminder
     /// needs a meal: setting one ticks "Zapisz jako posiłek", clearing them all puts the box back as it was before.
     @Published public var reminderPlan = BolusReminderPlan() {
         didSet {
-            switch (oldValue.isEmpty, reminderPlan.isEmpty) {
+            switch (!oldValue.needsMeal, !reminderPlan.needsMeal) {
             case (true, false):
                 saveAsMealBeforeReminders = saveAsMeal
                 saveAsMeal = true
@@ -555,7 +563,7 @@ public final class RemoteBolusViewModel: ObservableObject {
     @Published public var saveAsMeal = true
     private var saveAsMealBeforeReminders: Bool?
     /// The box follows the reminders while any is set (they belong to the meal).
-    public var saveAsMealLocked: Bool { !reminderPlan.isEmpty }
+    public var saveAsMealLocked: Bool { reminderPlan.needsMeal }
     @Published public private(set) var preview: RemoteCommandPreview?
     @Published public private(set) var previewError: String?
     @Published public private(set) var recentCommands: [RemoteCommand] = []
@@ -575,8 +583,12 @@ public final class RemoteBolusViewModel: ObservableObject {
     private var mealCommandIDs: Set<String> = []
     /// The server links the command to its meal once the loop's entry is in Nightscout, a while after Trio's answer:
     /// the history is read now and then until it does (live updates may be late or off).
+    /// Every 10 s for the first 3 min, then every 30 s up to 15 min (2026-11-24: reading stopped after 3 min, and a
+    /// link that came later reached the card only through live updates, which may be off: the loader stayed).
     nonisolated public static let mealLinkPollInterval: TimeInterval = 10
-    nonisolated public static let mealLinkPollLimit: TimeInterval = 180
+    nonisolated public static let mealLinkFastPollLimit: TimeInterval = 180
+    nonisolated public static let mealLinkSlowPollInterval: TimeInterval = 30
+    nonisolated public static let mealLinkPollLimit: TimeInterval = 15 * 60
     private var mealLinkTask: Task<Void, Never>?
     private var settleTask: Task<Void, Never>?
     /// Why the slide did not send (data changed meanwhile): shown above the slider.
@@ -1406,7 +1418,8 @@ public final class RemoteBolusViewModel: ObservableObject {
 
     /// The slide: sends what is on screen, with the warnings on screen acknowledged. When the data behind the screen are
     /// old or do not match the amounts (typed after the last check), they are read again and the caregiver slides again.
-    public func slideToGive(lowGlucoseConfirmed: Bool = false) async {
+    /// `lowGlucoseConfirmed`, `pumpChecked`: the warning sheet showed that reason and its red button was tapped.
+    public func slideToGive(lowGlucoseConfirmed: Bool = false, pumpChecked: Bool = false) async {
         slideInProgress = true
         defer { slideInProgress = false }
         slideNotice = nil
@@ -1439,7 +1452,7 @@ public final class RemoteBolusViewModel: ObservableObject {
             return
         }
         // Insulin while carbs should come first: a separate, explicit confirmation before anything is sent.
-        if !quick, warnings.contains(where: \.needsSeparateConfirmation) && !lowGlucoseConfirmed {
+        if !quick, warnings.needsStep(lowGlucoseConfirmed: lowGlucoseConfirmed, pumpChecked: pumpChecked) {
             pendingLowGlucoseConfirmation = true
             return
         }
@@ -1456,16 +1469,17 @@ public final class RemoteBolusViewModel: ObservableObject {
             confirmedAt: quick ? now() : preview.flatMap { ServerDate.parse($0.context.now) },
             pumpBolusStep: quick ? (flow.pumpBolusStep ?? savedSchedule?.pumpBolusStep) : preview?.pumpBolusStep
         )
-        await sendWithoutCheck(draft, lowGlucoseConfirmed: !quick && lowGlucoseConfirmed && insulin > 0 && warnings.contains(where: \.needsSeparateConfirmation))
+        await sendWithoutCheck(draft, lowGlucoseConfirmed: !quick && lowGlucoseConfirmed && insulin > 0 && warnings.asksAboutLow, pumpChecked: !quick && pumpChecked && insulin > 0 && warnings.asksAboutPump)
     }
 
     /// Sends a draft with the form's reminders, meal and meal time, then follows Trio's answer.
-    private func sendWithoutCheck(_ draft: RemoteCommandDraft, lowGlucoseConfirmed: Bool = false) async {
+    private func sendWithoutCheck(_ draft: RemoteCommandDraft, lowGlucoseConfirmed: Bool = false, pumpChecked: Bool = false) async {
         var withReminders = draft
         withReminders.lowGlucoseConfirmed = lowGlucoseConfirmed
+        withReminders.pumpChecked = pumpChecked
         if draft.source == .bolusScreen, draft.carbsG > 0 {
-            withReminders.reminders = reminderPlan.reminders
-            withReminders.createMeal = saveAsMeal || !reminderPlan.isEmpty
+            withReminders.reminders = reminderPlan.reminders.filter { $0 != .mealTime || mealLater }
+            withReminders.createMeal = saveAsMeal || reminderPlan.needsMeal
             if mealLater { withReminders.mealInMinutes = Self.mealLaterMinutes }
         }
         outcome = nil
@@ -1534,11 +1548,11 @@ public final class RemoteBolusViewModel: ObservableObject {
 
     /// The slider's end: the dose is held from this moment, before the send's task gets to run. The slide holds it from
     /// here on, so the slider's own hold ends even if the slider leaves the screen before it can say so.
-    public func give(lowGlucoseConfirmed: Bool = false) {
+    public func give(lowGlucoseConfirmed: Bool = false, pumpChecked: Bool = false) {
         if !amountsHeld { holdStartedUnchecked = !(checkMatchesScreen && previewMealTimeMatches) }
         slideInProgress = true
         sliderHoldsDose = false
-        Task { await slideToGive(lowGlucoseConfirmed: lowGlucoseConfirmed) }
+        Task { await slideToGive(lowGlucoseConfirmed: lowGlucoseConfirmed, pumpChecked: pumpChecked) }
     }
 
     /// Follows a sent command until Trio's final answer: the history is read every couple of seconds (live updates
@@ -1640,18 +1654,28 @@ public final class RemoteBolusViewModel: ObservableObject {
         return (recentCommands.first { $0.id == given.id } ?? given).meal_record_id
     }
 
+    /// The given meal command was linked to the loop's entry without a meal (the server left its dose unassigned): no
+    /// meal will come, so nothing waits for one (2026-11-24: "Zapisuję posiłek…" spun for good after a 16th retry the
+    /// server could not trace back to its meal).
+    public var givenMealNotComing: Bool {
+        guard offersMealDescription, let given = outcome?.command else { return false }
+        let current = recentCommands.first { $0.id == given.id } ?? given
+        return current.meal_record_id == nil && current.loop_action_id != nil
+    }
+
     /// Reads the history until the given meal command is linked to its meal (or the limit passes).
     private func followMealLink(of command: RemoteCommand) {
         mealLinkTask?.cancel()
         guard mealCommandIDs.contains(command.id), command.meal_record_id == nil else { return }
-        let interval = Self.mealLinkPollInterval
-        let rounds = Int(Self.mealLinkPollLimit / interval)
         mealLinkTask = Task { [weak self] in
-            for _ in 0..<rounds {
+            var waited: TimeInterval = 0
+            while waited < Self.mealLinkPollLimit {
+                let interval = waited < Self.mealLinkFastPollLimit ? Self.mealLinkPollInterval : Self.mealLinkSlowPollInterval
                 try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
+                waited += interval
                 guard let self, !Task.isCancelled else { return }
                 guard case let .given(given)? = self.outcome, given.id == command.id else { return }
-                if self.describableMealID != nil { return }
+                if self.describableMealID != nil || self.givenMealNotComing { return }
                 await self.refreshRecent()
             }
         }
@@ -1721,15 +1745,85 @@ public final class RemoteBolusViewModel: ObservableObject {
     }
     #endif
 
+    // MARK: The short warning sheet (bolus-short-warnings.v1)
+
+    /// The sheet for the amounts on screen and their check; nil: the slider may send. `summary`: the checks' row (it
+    /// decides whether the forecast is asked about).
+    public func warningSheet(summary: BolusCheckSummary, loopLowAt: Date?, loopGenitive: String?) -> BolusWarningSheet? {
+        guard let preview, let insulin = insulinU, let carbs = carbsG else { return nil }
+        let forecast = preview.forecast
+        let drawsDoseLine = forecast?.excessLine != nil || forecast?.drawsDoseLineOverLoop == true || forecast?.isLoopOnly == false
+        let doseLow = drawsDoseLine ? forecast?.lowMarker : nil
+        let calculation = preview.dose_calculation
+        return BolusWarningSheet.make(BolusWarningSheet.Input(
+            insulinU: NSDecimalNumber(decimal: insulin).doubleValue,
+            carbsG: carbs,
+            warnings: preview.warnings,
+            glucose: preview.context.glucose,
+            glucoseAgeMinutes: preview.context.glucose.flatMap { ServerDate.parse($0.observed_at) }.map { max(0, Int(now().timeIntervalSince($0) / 60)) },
+            loopLowAt: loopLowAt,
+            loopGenitive: loopGenitive,
+            withDoseLow: doseLow,
+            withDoseIsLow: doseLow != nil || forecast?.totalLowWithoutLine != nil,
+            asksForecast: summary.confirmations.contains { $0.id.hasPrefix("forecast-") },
+            calculatorU: calculation.flatMap { Self.sheetCalculatorDose($0, carbsG: carbs, step: preview.bolus_step ?? 0.05) },
+            calculatorWhy: calculation?.reason_code.flatMap(Self.loweredReasonWords),
+            icrU: calculation?.icr_dose_u,
+            carbsAlreadySent: retry?.carbsKept == true
+        ))
+    }
+
+    /// The calculator's dose as the form offers it: its default for a meal; at 0 g the offered correction, else its own
+    /// result rounded down to the pump's step. Nil when it could not count.
+    nonisolated static func sheetCalculatorDose(_ calculation: DoseCalculation, carbsG: Int, step: Double) -> Double? {
+        guard calculation.calculated != false else { return nil }
+        if carbsG > 0 { return calculation.default_u }
+        if calculation.offersHigher, let higher = calculation.higher_u { return higher }
+        let raw = max(0, calculation.calculator_u ?? calculation.default_u)
+        let hundredths = max(1, Int((step * 100).rounded()))
+        return Double(Int((raw * 100 + 1e-6).rounded(.down)) / hundredths * hundredths) / 100
+    }
+
+    /// After "Zmień na X j" the same question does not come back (BolusAcceptedChange).
+    private var acceptedChange: BolusAcceptedChange?
+
+    public func silencesWarning(_ sheet: BolusWarningSheet) -> Bool {
+        acceptedChange?.silences(sheet, now: now()) ?? false
+    }
+
+    /// The sheet's large button on the form; nothing is sent. "Wróć…" changes nothing.
+    public func apply(_ main: BolusWarningSheet.Main, from sheet: BolusWarningSheet) {
+        switch main {
+        case .carbsFirst:
+            startCarbsFirst(insulin: insulinU ?? 0, card: nil)
+        case let .change(units):
+            acceptedChange = BolusAcceptedChange(sheet: sheet, units: units, at: now())
+            setInsulin(units)
+            insulinEdited = true
+            dismissFinishedOutcome()
+            schedulePreview()
+        case .typeCarbs:
+            insulinText = "0"
+        case .noInsulin:
+            insulinText = ""
+        case .checkPump, .checkHistory, .back:
+            break
+        }
+    }
+
     /// "Najpierw węglowodany": the carbs now, no insulin, a reminder when glucose stops falling (the reminder ticks "Zapisz
     /// jako posiłek"). Only the form changes: the slider sends, as always.
     public func applyCarbsFirst() {
         guard let card = visibleNotSent, card.offersCarbsFirst else { return }
+        startCarbsFirst(insulin: card.insulinU, card: card)
+    }
+
+    private func startCarbsFirst(insulin: Decimal, card: BolusNotSent?) {
         let change = BolusCarbsFirstChange(
             insulinBefore: insulinText,
             insulinEditedBefore: insulinEdited,
             reminderPlanBefore: reminderPlan,
-            insulinU: card.insulinU,
+            insulinU: insulin,
             latestReminderAt: now().addingTimeInterval(TimeInterval(BolusReminderPlan.stoppedFallingLimitMinutes * 60)),
             card: card
         )
@@ -1738,6 +1832,8 @@ public final class RemoteBolusViewModel: ObservableObject {
         insulinText = "0"
         var plan = reminderPlan
         plan.secondDose = .whenStoppedFalling
+        // No bolus now: no insulin waits for the meal, so "Pora na posiłek" would never come (the plan before comes back with "Cofnij").
+        plan.mealTime = false
         reminderPlan = plan
         notSent = nil
         carbsFirst = change
@@ -1766,6 +1862,7 @@ public final class RemoteBolusViewModel: ObservableObject {
 
     /// After a sent command the form starts over; the command's state stays visible. Nothing holds the amounts any more.
     public func clearForm() {
+        acceptedChange = nil
         sliderHoldsDose = false
         holdStartedUnchecked = false
         quickDose = nil
@@ -1940,6 +2037,9 @@ public struct BolusReminderPlan: Equatable, Sendable {
 
     public var wbt = false
     public var secondDose: SecondDose?
+    /// meal-time.v1 (owner 2026-11-25): "Pora na posiłek" when a "Za 15 min" meal is due. Only with "Za 15 min": the view
+    /// model ticks it when "Za 15 min" is chosen (owner 2026-12-08) and clears it when the meal time goes back to "Teraz".
+    public var mealTime = false
 
     /// The ready-made delays of "Kolejna dawka za zadany czas"; "Inny" takes 5-240 min.
     public static let presetMinutes = [15, 30, 60]
@@ -1947,13 +2047,16 @@ public struct BolusReminderPlan: Equatable, Sendable {
     /// The WBT reminder comes 2,5 h after the bolus.
     public static let wbtMinutes = 150
 
-    public init(wbt: Bool = false, secondDose: SecondDose? = nil) {
+    public init(wbt: Bool = false, secondDose: SecondDose? = nil, mealTime: Bool = false) {
         self.wbt = wbt
         self.secondDose = secondDose
+        self.mealTime = mealTime
     }
 
-    public var isEmpty: Bool { !wbt && secondDose == nil }
-    public var count: Int { (wbt ? 1 : 0) + (secondDose == nil ? 0 : 1) }
+    public var isEmpty: Bool { !wbt && secondDose == nil && !mealTime }
+    public var count: Int { (wbt ? 1 : 0) + (secondDose == nil ? 0 : 1) + (mealTime ? 1 : 0) }
+    /// The meal's own reminders (WBT, a second dose): they need the dose to become a meal. "Pora na posiłek" does not.
+    public var needsMeal: Bool { wbt || secondDose != nil }
 
     public var reminders: [BolusReminder] {
         var list: [BolusReminder] = []
@@ -1964,12 +2067,14 @@ public struct BolusReminderPlan: Equatable, Sendable {
         case nil: break
         }
         if wbt { list.append(.wbt) }
+        if mealTime { list.append(.mealTime) }
         return list
     }
 
     /// "18:35 · WBT 20:35", "Gdy rośnie · WBT 20:35": the chip once something is set.
     public func chipText(from start: Date, calendar: Calendar = .current) -> String {
         var parts: [String] = []
+        if mealTime { parts.append("posiłek \(Self.clock(start.addingTimeInterval(TimeInterval(RemoteBolusViewModel.mealLaterMinutes * 60)), calendar: calendar))") }
         switch secondDose {
         case .whenRising?: parts.append("Gdy rośnie")
         case .whenStoppedFalling?: parts.append("Gdy przestanie spadać")
@@ -2030,6 +2135,19 @@ public struct BolusNotSent: Equatable, Identifiable, Sendable {
     /// network, limits) a line above the slider is enough (owner 2026-11-19).
     public var dataChanged: Bool = false
 
+    /// The refusal sheet's one line: "Glukoza spadła z 97 do 90.", "Trio podało 1,2 j o 11:41."; a new warning is said
+    /// by the short sheet's heading, its whole text is behind "Dlaczego?".
+    public func shortWhy(newWarning: String?) -> String? {
+        guard var text = why else { return nil }
+        if text.hasPrefix("Pojawiło się nowe ostrzeżenie:") || text.contains("pojawiło się ostrzeżenie:") {
+            return newWarning.map { "\($0)." } ?? "Pojawiło się nowe ostrzeżenie."
+        }
+        for (long, short) in [("W trakcie wysyłania ", ""), ("wyraźnie ", ""), (" mg/dL", "")] {
+            text = text.replacingOccurrences(of: long, with: short)
+        }
+        return text.prefix(1).uppercased() + text.dropFirst()
+    }
+
     public var title: String { insulinU > 0 ? "Bolus nie został wysłany" : "Węglowodany nie zostały wysłane" }
 
     /// The server's (or the phone's) words split into why and risk; the repeated "nothing was sent" goes.
@@ -2063,6 +2181,6 @@ public struct BolusCarbsFirstChange: Equatable, Sendable {
     public let reminderPlanBefore: BolusReminderPlan
     public let insulinU: Decimal
     public let latestReminderAt: Date
-    /// The refusal card it replaced: "Cofnij" brings it back.
-    public let card: BolusNotSent
+    /// The refusal card it replaced: "Cofnij" brings it back; nil from the warning sheet (nothing was refused).
+    public let card: BolusNotSent?
 }

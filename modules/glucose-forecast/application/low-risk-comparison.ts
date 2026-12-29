@@ -3,8 +3,8 @@ import { LOW_RISK_POLICY } from './low-risk';
 /**
  * The two ways of warning about a low, measured on the same readings (low-comparison.v1, owner 2026-11-09): the
  * low-risk model's alarms against the rescue rules' confirmed predicted lows (rescue-carbs.v2), both taken as "the first
- * warning of a run". Shown under the prediction experiment's switch once ready, so a second person's data can say
- * whether the model is worth alerting from. The numbers are rough by nature: whichever way is live gets its alerts
+ * warning of a run". Stored per patient on the server (prediction_low_comparisons), so a second person's data can say
+ * whether the model is worth alerting from; no screen or push shows it. The numbers are rough by nature: whichever way is live gets its alerts
  * acted on, and a low stopped by carbs counts against the alert that stopped it.
  */
 export const LOW_COMPARISON_POLICY = {
@@ -104,13 +104,5 @@ export function compareLowWarnings(input: { rows: LowComparisonRow[]; live_sourc
     rules: side(rows.filter((row) => row.rules).map((row) => row.at)),
     live_source: input.live_source,
     ready: enough(policy.ready) || enough(policy.ready_late),
-  };
-}
-
-/** The push when the comparison is first ready. The owner asked for the result to be passed on to him (testers know him). */
-export function lowComparisonPushText(): { title: string; body: string } {
-  return {
-    title: 'Porównanie ostrzeżeń przed spadkiem jest gotowe',
-    body: 'Wynik jest w Ustawieniach, w funkcjach eksperymentalnych. Przekaż go Mateuszowi.',
   };
 }

@@ -88,6 +88,13 @@ describe('below 54 for 20 minutes', () => {
   const series = (values: number[], endIso = '2026-11-22T02:00:00Z') =>
     values.map((value, i) => ({ at: new Date(Date.parse(endIso) - (values.length - 1 - i) * 5 * 60_000).toISOString(), value }));
 
+  it('"Pora na posiłek": through quiet hours, time-sensitive, only to the bolus giver\'s phone (meal-time.v1)', () => {
+    expect(quietDecision('meal_time', null, night, { ownBolus: true }, local('23:00'))).toBe('time_sensitive');
+    expect(quietDecision('meal_time', null, night, { ownBolus: false }, local('23:00'))).toBe('drop');
+    expect(quietDecision('meal_time', null, night, {}, local('23:00'))).toBe('drop');
+    expect(quietDecision('meal_time', null, night, { ownBolus: false }, local('12:00'))).toBe('send');
+  });
+
   it('needs every reading of 20 minutes under 54 and no rise at the end', () => {
     // 52 at 1:40 … 47 at 2:00: 20 minutes under 54.
     expect(urgentLowSustained(series([60, 52, 50, 49, 48, 47]), -1)).toBe(true);

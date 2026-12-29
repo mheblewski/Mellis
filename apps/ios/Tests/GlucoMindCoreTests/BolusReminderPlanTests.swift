@@ -24,6 +24,17 @@ final class BolusReminderPlanTests: XCTestCase {
         XCTAssertEqual(rising?.first?["trigger"] as? String, "GLUCOSE_RISING")
     }
 
+    func testTheMealTimeReminderIsSentButMakesNoMeal() throws {
+        let plan = BolusReminderPlan(mealTime: true)
+        XCTAssertFalse(plan.isEmpty)
+        XCTAssertFalse(plan.needsMeal)
+        XCTAssertEqual(plan.count, 1)
+        let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(plan.reminders)) as? [[String: Any]]
+        XCTAssertEqual(json?.first?["kind"] as? String, "MEAL_TIME")
+        XCTAssertEqual(plan.chipText(from: start, calendar: warsaw), "posiłek 18:20")
+        XCTAssertTrue(BolusReminderPlan(wbt: true, mealTime: true).needsMeal)
+    }
+
     func testLeavesTheKeyOutWithoutReminders() throws {
         let request = RemoteCommandAuthorizeRequest(source: .bolusScreen, carbs_g: 45, insulin_u: 4.5, bolus_step: 0.05, device_id: "d", conversation_id: nil, proposal_id: nil, meal: nil, acknowledged_warnings: [])
         let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(request)) as? [String: Any]

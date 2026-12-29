@@ -767,8 +767,11 @@ extension RemoteBolusViewModelTests {
         viewModel.mealLater = true
         XCTAssertEqual(viewModel.insulinText, "5", "eaten at 12:15: ICR 8, at once")
         XCTAssertTrue(viewModel.canGive)
+        XCTAssertTrue(viewModel.reminderPlan.mealTime, "\"Pora na posiłek\" ticked with \"Za 15 min\" (owner 2026-12-08)")
+        XCTAssertTrue(viewModel.saveAsMeal, "the push needs no meal, so the box is not locked by it")
         viewModel.mealLater = false
         XCTAssertEqual(viewModel.insulinText, "4")
+        XCTAssertFalse(viewModel.reminderPlan.mealTime, "back to \"Teraz\": no meal-time push")
     }
 
     func testAKeptScheduleOlderThanAWeekIsNotUsed() async {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { changeTone, TherapyPatternsApi } from './therapy-patterns.controller';
+import { below54Strip, changeTone, TherapyPatternsApi } from './therapy-patterns.controller';
 
 describe('change card colours (owner 2026-11-23)', () => {
   it('colours a number only when it moved by a fifth and by the row minimum; lower is better', () => {
@@ -51,5 +51,58 @@ describe('change card sections', () => {
     expect(card.sections[0].rows.map((r: { label: string }) => r.label)).toEqual(['Dni poniżej 54', 'Czas poniżej 70']);
     expect(card.sections[0].chart).toBeNull();
     expect(card.note).toMatch(/^Bez oceny/);
+  });
+});
+
+describe('minutes under 54, a bar per day (role review 2026-11-24)', () => {
+  const days = (start: number, minutes: Array<number | null>): Array<[string, number | null]> =>
+    minutes.map((m, i) => [`2026-11-${String(start + i).padStart(2, '0')}`, m]);
+  const sixth = {
+    // example minutes: 4 days with a few minutes before, 4 after with two long ones
+    before: days(1, [0, 0, 10, 0, 5, 0, 0, 10, 0, 5, 0, 0, 0, 0]),
+    after: days(7, [0, 0, 30, 0, 0, 15, 0, 0, 0, 0, 0, 50, 0, 10]),
+  };
+
+  it('says how many days, how long in all and the longest day when they clearly differ', () => {
+    const s = below54Strip('18:00–3:00', sixth);
+    expect(s.title).toBe('Minuty poniżej 54 w godzinach 18:00–3:00, każdego dnia');
+    expect(s.sentence).toBe('W tych godzinach glukoza była poniżej 54 w 4 dniach przed zmianą i w 4 dniach po zmianie. '
+      + 'Po zmianie trwało to razem 105 minut, przed zmianą 30 minut. Najdłużej było 18.11, 50 minut.');
+    expect(s.before).toHaveLength(14);
+    expect(s.after[11]).toBe(50);
+  });
+
+  it('the same sentence the other way round when it got shorter', () => {
+    const s = below54Strip('6:00–12:30', { before: sixth.after, after: sixth.before });
+    expect(s.sentence).toBe('W tych godzinach glukoza była poniżej 54 w 4 dniach przed zmianą i w 4 dniach po zmianie. '
+      + 'Po zmianie trwało to razem 30 minut, przed zmianą 105 minut. Najdłużej było 18.11, 50 minut.');
+  });
+
+  it('only the days when the minutes are close, and one day / no day in plain words', () => {
+    expect(below54Strip('18:00–3:00', { before: days(1, [10, 0, 5]), after: days(7, [0, 10, 0]) }).sentence)
+      .toBe('W tych godzinach glukoza była poniżej 54 w 2 dniach przed zmianą i w 1 dniu po zmianie.');
+    expect(below54Strip('18:00–3:00', { before: days(1, [0, 0, null]), after: days(7, [0, 20, 0]) }).sentence)
+      .toBe('W tych godzinach glukoza była poniżej 54 w żadnym dniu przed zmianą i w 1 dniu po zmianie. Po zmianie trwało to razem 20 minut. Najdłużej było 8.11, 20 minut.');
+  });
+
+  it('no bars when neither period went under 54; a day without data stays empty', () => {
+    const none = below54Strip('9:30–21:00', { before: days(1, [0, null, 0]), after: days(7, [0, 0]) });
+    expect(none.sentence).toBe('W tych godzinach glukoza nie była poniżej 54 ani przed zmianą, ani po zmianie.');
+    expect(none.before).toEqual([]);
+    expect(below54Strip('18:00–3:00', { before: days(1, [5, null]), after: days(7, [0]) }).before).toEqual([5, null]);
+  });
+
+  it('the card section carries the strip; an older result has none', () => {
+    const api = Object.create(TherapyPatternsApi.prototype) as { changeCard(state: unknown): Record<string, any> };
+    const card = (extra: Record<string, unknown>) => api.changeCard({
+      pattern_key: 'CHANGE_CHECK.2026-11-06', pattern_id: 'CHANGE_CHECK', shown: true,
+      result: {
+        id: 'CHANGE_CHECK', shown: true, failed: [], sentence: '', episodes: [],
+        stats: { date: '2026-11-06', day: 14, of: 14, after_days: 14 }, lines: ['ICR 18:00–24:00|7,1|6,8'],
+        groups: [{ direction: 'MORE', hours: '18:00–3:00', before: { days: 14, very_low_days: 0, tbr: 5, tar: 26 }, after: { days: 14, very_low_days: 2, tbr: 4.5, tar: 15 }, ...extra }],
+      },
+    });
+    expect(card({ below54: sixth }).sections[0].below54.title).toBe('Minuty poniżej 54 w godzinach 18:00–3:00, każdego dnia');
+    expect(card({}).sections[0].below54).toBeNull();
   });
 });

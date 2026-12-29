@@ -8,7 +8,7 @@ export type PushPlatform = 'ios';
  */
 export const APP_LINK_ORIGIN = 'https://app.mellis.invalid';
 
-export type PushNotificationType = 'situation_check' | 'conversation_question' | 'wbt_reminder' | 'planned_bolus' | 'rescue_carbs' | 'care_reminder' | 'conversation_answer' | 'meal_chat_answer' | 'dose_given' | 'reservoir_low' | 'remote_settings_handoff' | 'battery_low' | 'site_change' | 'glucose_alert' | 'app_update' | 'meal_plan' | 'prediction_comparison' | 'therapy_pattern';
+export type PushNotificationType = 'situation_check' | 'conversation_question' | 'wbt_reminder' | 'planned_bolus' | 'rescue_carbs' | 'care_reminder' | 'conversation_answer' | 'meal_chat_answer' | 'dose_given' | 'reservoir_low' | 'remote_settings_handoff' | 'battery_low' | 'site_change' | 'glucose_alert' | 'app_update' | 'meal_plan' | 'prediction_comparison' | 'therapy_pattern' | 'meal_time';
 
 export interface ConversationQuestionPushPayload {
   type: 'conversation_question';
@@ -210,7 +210,18 @@ export interface TherapyPatternPushPayload {
   universalLink: string;
 }
 
-export type PushNotificationPayload = TherapyPatternPushPayload | PredictionComparisonPushPayload | SituationCheckPushPayload | MealPlanPushPayload | AppUpdatePushPayload | RemoteSettingsHandoffPushPayload | ConversationQuestionPushPayload | WbtReminderPushPayload | PlannedBolusPushPayload | RescueCarbsPushPayload | CareReminderPushPayload | ConversationAnswerPushPayload | MealChatAnswerPushPayload | DoseGivenPushPayload | ReservoirLowPushPayload | BatteryLowPushPayload | SiteChangePushPayload | GlucoseAlertPushPayload;
+/**
+ * "Pora na posiłek" (meal-time.v1): the meal of a "Za 15 min" bolus is due. Opens /patients/{patientId} (Teraz).
+ */
+export interface MealTimePushPayload {
+  type: 'meal_time';
+  patientId: string;
+  remoteCommandId: string;
+  routePath: string;
+  universalLink: string;
+}
+
+export type PushNotificationPayload = MealTimePushPayload | TherapyPatternPushPayload | PredictionComparisonPushPayload | SituationCheckPushPayload | MealPlanPushPayload | AppUpdatePushPayload | RemoteSettingsHandoffPushPayload | ConversationQuestionPushPayload | WbtReminderPushPayload | PlannedBolusPushPayload | RescueCarbsPushPayload | CareReminderPushPayload | ConversationAnswerPushPayload | MealChatAnswerPushPayload | DoseGivenPushPayload | ReservoirLowPushPayload | BatteryLowPushPayload | SiteChangePushPayload | GlucoseAlertPushPayload;
 
 export interface PushNotificationEnvelope {
   platform: PushPlatform;

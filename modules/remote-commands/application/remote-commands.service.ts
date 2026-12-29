@@ -285,6 +285,9 @@ export class RemoteCommandsService {
     }
     if (reminders && request.source !== 'BOLUS_SCREEN') throw new ValidationError('Only BOLUS_SCREEN commands set reminders');
     if (reminders && !(request.carbs_g > 0)) throw new ValidationError('Reminders are set for a meal: carbs_g must be above 0');
+    if (reminders?.some((reminder) => reminder.kind === 'MEAL_TIME') && mealIn === null) {
+      throw new ValidationError('MEAL_TIME reminds of a meal eaten later: it needs meal_in_minutes');
+    }
     const createMeal = request.create_meal === true;
     if (createMeal && request.source !== 'BOLUS_SCREEN') throw new ValidationError('Only BOLUS_SCREEN commands ask for a meal (create_meal)');
     if (createMeal && !(request.carbs_g > 0)) throw new ValidationError('A meal needs carbs: carbs_g must be above 0');

@@ -303,8 +303,7 @@ describe('split meal bolus: giving the second part', () => {
 
   it('plans the second part when the first part\'s meal is saved and settles it when the second part reaches the loop', async () => {
     const plans = new PlanStore();
-    const postponed: string[] = [];
-    const planned = new PlannedBolusService({ store: plans, commands: new CommandStore(), postponeWbtReminder: async (_p, _m, at) => { postponed.push(at); } });
+    const planned = new PlannedBolusService({ store: plans, commands: new CommandStore() });
     const assigned: Array<{ actionId: string; purpose: string; mealRecordId: string | null }> = [];
     const first = { id: 'cmd-1', patient_id: 'p1', user_id: 'u1', proposal_id: 'b1', conversation_id: 'c1', carbs_g: 36, insulin_u: 3.6, icr_g_per_u: 10, status: 'SUCCEEDED', purpose: null, target_meal_record_id: null, planned_bolus_id: null, split_plan: split, follows_command_id: null, meal_payload: { description: 'Pizza', items: null, macros: { carbs_g: 60, protein_g: 12, fat_g: 20 } }, authorized_at: '2026-10-20T12:00:00.000Z', sent_at: '2026-10-20T12:00:05.000Z' } as unknown as RemoteCommandRecord;
     const commands = [first];
@@ -344,8 +343,6 @@ describe('split meal bolus: giving the second part', () => {
     await reconciler.run('2026-10-20T13:32:00.000Z');
     expect(assigned).toContainEqual({ actionId: 'a2', purpose: 'MEAL_ADDITION', mealRecordId: 'meal-1' });
     expect(plans.rows[0]).toMatchObject({ status: 'GIVEN', given_command_id: 'cmd-2', resolved_by_user_id: 'u2', given_insulin_u: 2.4 });
-    // The WBT reminder is moved to an hour after the second part at the earliest.
-    expect(postponed).toEqual(['2026-10-20T13:00:00.000Z']);
   });
 
   it('retries a planned part Trio refused only as the bolus alone after PARTIAL, also after a retry that failed to send', async () => {
@@ -827,15 +824,6 @@ describe('meal reminders share one rule (audit 2026-10-26)', () => {
     expect(secondDoseTitleAtSend({ entry, meal_carbs_g: 35, time_zone: 'Europe/Warsaw' })).toEqual({ title: 'Kolejna dawka · 35 g · 4,5 j o 17:05', lines: ['Posiłek zmieniony: 45 → 35 g.'] });
     expect(secondDoseTitleAtSend({ entry: { ...entry, bolus_units: null }, meal_carbs_g: 45, time_zone: 'Europe/Warsaw' })).toEqual({ title: 'Kolejna dawka · 45 g o 17:05', lines: ['Pierwsza dawka do posiłku nie została podana.'] });
     expect(secondDoseTitleAtSend({ entry: null, meal_carbs_g: 45, time_zone: 'Europe/Warsaw' })).toBeNull();
-  });
-
-  it('a WBT reminder waits for the meal\'s second dose', async () => {
-    const { wbtWaitForSecondDose } = await import('./application/bolus-reminders');
-    const gaps = { given_gap_minutes: 60, unanswered_gap_minutes: 30 };
-    expect(wbtWaitForSecondDose([{ kind: 'SECOND_DOSE', status: 'ACTIVE', fired_at: null }], gaps)).toEqual({ state: 'OPEN' });
-    expect(wbtWaitForSecondDose([{ kind: 'SECOND_DOSE', status: 'FIRED', fired_at: '2026-10-26T14:00:00.000Z', dose_given_at: '2026-10-26T14:10:00.000Z' }], gaps)).toEqual({ state: 'NOT_BEFORE', at: '2026-10-26T15:10:00.000Z' });
-    expect(wbtWaitForSecondDose([{ kind: 'SECOND_DOSE', status: 'FIRED', fired_at: '2026-10-26T14:00:00.000Z' }], gaps)).toEqual({ state: 'NOT_BEFORE', at: '2026-10-26T14:30:00.000Z' });
-    expect(wbtWaitForSecondDose([{ kind: 'SECOND_DOSE', status: 'CANCELLED', fired_at: null }, { kind: null, status: 'ACTIVE', fired_at: null }], gaps)).toBeNull();
   });
 
   it('one dose answers one reminder, a dose assigned to the meal first', async () => {

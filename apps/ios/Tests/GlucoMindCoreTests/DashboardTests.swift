@@ -314,6 +314,25 @@ final class NowSituationTests: XCTestCase {
         XCTAssertFalse(situation.showsDose)
     }
 
+    func testTheMealOfAZa15MinBolusCountsDownAndEndsAtItsTime() throws {
+        let situation = try decode(#"{"state":"1d","evaluated_at":"2026-11-07T11:59:00Z","sentence":"Węgle 40 g są już w Trio na 12:12.","second":{"kind":"MEAL","label":"Posiłek za","value":"13 min","unit":null,"note":null},"check":null,"meal":{"at":"2026-11-07T12:12:00Z","carbs_g":40}}"#)
+        XCTAssertEqual(situation.second?.kind, "MEAL")
+        XCTAssertEqual(situation.mealMinutesLeft(now: now), 12)
+        XCTAssertNil(situation.mealMinutesLeft(now: now.addingTimeInterval(12 * 60)))
+        XCTAssertEqual(situation.mealAt, ServerDate.parse("2026-11-07T12:12:00Z"))
+        XCTAssertFalse(situation.showsDose)
+        // An older server sends neither: nothing to count.
+        XCTAssertNil(try decode(#"{"state":"1d","sentence":"x"}"#).meal)
+    }
+
+    func testMinutesAreDeclinedForVoiceOver() {
+        XCTAssertEqual(NowSituation.minutesSpoken(1), "1 minutę")
+        XCTAssertEqual(NowSituation.minutesSpoken(2), "2 minuty")
+        XCTAssertEqual(NowSituation.minutesSpoken(5), "5 minut")
+        XCTAssertEqual(NowSituation.minutesSpoken(12), "12 minut")
+        XCTAssertEqual(NowSituation.minutesSpoken(22), "22 minuty")
+    }
+
     func testADueCheckWithoutItsReadingWaitsInsteadOfOneMinute() throws {
         let situation = try decode(#"{"state":"8","evaluated_at":"2026-11-07T12:00:00Z","second":{"kind":"CHECK","label":"Kolejne sprawdzenie za","value":"3 min"},"sentence":"x","check":{"carbs_at":"2026-11-07T11:48:00Z","carbs_g":3,"due_at":"2026-11-07T12:03:00Z"}}"#)
         XCTAssertFalse(situation.checkWaitsForReading(now: now))

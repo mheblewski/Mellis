@@ -14,6 +14,8 @@ struct SituationFixture {
     var detail: String? = nil
     var action: (kind: String, grams: Int?, style: String?, label: String)? = nil
     var checkMinutes: Double? = nil
+    /// v7: the meal of a "Za 15 min" bolus, this many minutes ahead.
+    var mealMinutes: Double? = nil
     /// The undo window: seconds left.
     var undoSeconds: Double? = nil
     /// v5: the bar's button (kind, entry id, label); nil with `sendsLink`: no button; without it: an older server.
@@ -45,6 +47,8 @@ struct SituationFixture {
 .init(state: "1c", value: 104, delta: 1, sentence: "Świetnie. Od 11 godzin glukoza jest w zakresie."),
 .init(state: "1d", value: 128, delta: 2, sentence: " "),
 .init(state: "1d1", value: 128, delta: 2, sentence: " "),
+.init(state: "1dm", value: 132, delta: -2, direction: "Flat", second: ("MEAL", "Posiłek za", "12 min", nil, nil), sentence: " ", mealMinutes: 12),
+.init(state: "1do", value: 132, delta: -2, direction: "Flat", second: ("MEAL", "Posiłek za", "12 min", nil, nil), sentence: "Ewa podała bolus 4 j o 12:37.", mealMinutes: 12),
 .init(state: "2", value: 158, delta: 6, direction: "FortyFiveUp", sentence: "Ewa podała bolus 0,7 j na 5 g węgli 5 minut temu."),
 .init(state: "2k", value: 214, tone: "AMBER", delta: 3, direction: "FortyFiveUp", sentence: "Bolus 1,2 j z 12:33 podano poza Mellis."),
 .init(state: "3", value: 204, tone: "AMBER", delta: 6, direction: "FortyFiveUp", sentence: "W Trio nie ma węgli, które tłumaczyłyby ten wzrost."),
@@ -152,8 +156,9 @@ struct SituationFixture {
             return #"{"kind":"\#(action.kind)","grams":\#(grams),"style":\#(quoted(action.style)),"label":"\#(action.label)","other_amount_label":\#(other)}"#
         } ?? "null"
         let checkJSON = checkMinutes.map { #"{"carbs_at":"\#(iso(-60))","carbs_g":5,"due_at":"\#(iso($0 * 60))"}"# } ?? "null"
+        let mealJSON = mealMinutes.map { #","meal":{"at":"\#(iso($0 * 60))","carbs_g":40}"# } ?? ""
         let linkJSON = !sendsLink ? "" : #","link":\#(link.map { #"{"kind":"\#($0.kind)","entry_id":\#(quoted($0.entryID)),"label":"\#($0.label)"}"# } ?? "null")"#
         let dayLinesJSON = ProcessInfo.processInfo.environment["GLUCOMIND_UI_FIXTURES_DAY_LINE"].flatMap { $0.isEmpty ? nil : $0 }.map { #","day_lines":["\#($0)"]"# } ?? ""
-        return #","situation":{"policy_version":"now-situation.v6","state":"\#(state)","evaluated_at":"\#(iso(0))","glucose":{"value":\#(value),"at":"\#(iso(-ageMinutes * 60))","age_minutes":\#(Int(ageMinutes)),"tone":"\#(tone)"},"second":\#(secondJSON),"sentence":\#(quoted(sentence)),"detail":\#(quoted(detail)),"action":\#(actionJSON),"check":\#(checkJSON)\#(dayLinesJSON),"dose_policy_version":null\#(linkJSON)}"#
+        return #","situation":{"policy_version":"now-situation.v6","state":"\#(state)","evaluated_at":"\#(iso(0))","glucose":{"value":\#(value),"at":"\#(iso(-ageMinutes * 60))","age_minutes":\#(Int(ageMinutes)),"tone":"\#(tone)"},"second":\#(secondJSON),"sentence":\#(quoted(sentence)),"detail":\#(quoted(detail)),"action":\#(actionJSON),"check":\#(checkJSON)\#(mealJSON)\#(dayLinesJSON),"dose_policy_version":null\#(linkJSON)}"#
     }
 }

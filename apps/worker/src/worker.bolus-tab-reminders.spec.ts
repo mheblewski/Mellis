@@ -103,14 +103,13 @@ describe('WorkerService WBT reminder of a meal without macros', () => {
   });
 });
 
-describe('WorkerService WBT reminder behind an open later part (audit 2026-10-26)', () => {
-  it('stays due while the part is open, so a worker restart never drops it as stale', async () => {
+describe('WorkerService WBT reminder with an open later part (owner 2026-11-27)', () => {
+  it('comes 2.5 h after the first part even while the split part is still open', async () => {
     const { worker, pushNotificationService } = setup([], []);
     const wbt = {
       skipStaleReminders: vi.fn().mockResolvedValue(0),
       listDueReminders: vi.fn().mockResolvedValue([{ patient_id: PATIENT, meal_record_id: MEAL, enabled: true, source: 'AUTO', remind_at: ago(100), status: 'SCHEDULED', sent_at: null }]),
       markReminder: vi.fn().mockResolvedValue(true),
-      postponeReminder: vi.fn().mockResolvedValue(undefined),
     };
     const some = { grams: 30, origin: 'CAREGIVER' };
     Object.assign(worker as any, {
@@ -120,12 +119,11 @@ describe('WorkerService WBT reminder behind an open later part (audit 2026-10-26
         getMealRecord: vi.fn().mockResolvedValue({ status: 'DESCRIBED', started_at: ago(250), description: 'Pizza', macros: { carbs: some, protein: some, fat: some } }),
       },
       mealWbtAlreadyLogged: vi.fn().mockResolvedValue(false),
-      plannedBolusRepository: { latestForMeal: vi.fn().mockResolvedValue({ status: 'SCHEDULED' }) },
+      plannedBolusRepository: { latestForMeal: vi.fn().mockResolvedValue({ status: 'NOTIFIED' }) },
     });
     await worker.dispatchDueWbtReminders(NOW);
-    expect(wbt.postponeReminder).toHaveBeenCalledWith(PATIENT, MEAL, NOW);
-    expect(wbt.markReminder).not.toHaveBeenCalled();
-    expect(pushNotificationService.sendWbtReminder).not.toHaveBeenCalled();
+    expect(wbt.markReminder).toHaveBeenCalledWith(PATIENT, MEAL, 'SENT');
+    expect(pushNotificationService.sendWbtReminder).toHaveBeenCalled();
   });
 });
 
@@ -248,14 +246,13 @@ describe('WorkerService reminders that come late or were already given (audit 20
     }));
   });
 
-  it('a WBT reminder waits while the meal\'s second dose is still to come, and half an hour after it came', async () => {
+  it('a WBT reminder comes on time whatever the meal\'s second dose is doing (owner 2026-11-27)', async () => {
     const run = async (secondDose: Partial<CareReminderRecord>) => {
       const { worker, pushNotificationService } = setup([], []);
       const wbt = {
         skipStaleReminders: vi.fn().mockResolvedValue(0),
         listDueReminders: vi.fn().mockResolvedValue([{ patient_id: PATIENT, meal_record_id: MEAL, enabled: true, source: 'MANUAL', remind_at: ago(1), status: 'SCHEDULED', sent_at: null }]),
         markReminder: vi.fn().mockResolvedValue(true),
-        postponeReminder: vi.fn().mockResolvedValue(undefined),
       };
       const some = { grams: 30, origin: 'CAREGIVER' };
       Object.assign(worker as any, {
@@ -268,12 +265,9 @@ describe('WorkerService reminders that come late or were already given (audit 20
       await worker.dispatchDueWbtReminders(NOW);
       return { wbt, pushNotificationService };
     };
-    const open = await run({ status: 'ACTIVE' });
-    expect(open.wbt.postponeReminder).toHaveBeenCalledWith(PATIENT, MEAL, NOW);
-    expect(open.pushNotificationService.sendWbtReminder).not.toHaveBeenCalled();
-    const came = await run({ status: 'FIRED', fired_at: ago(10) });
-    expect(came.wbt.postponeReminder).toHaveBeenCalledWith(PATIENT, MEAL, ago(-20));
-    const long = await run({ status: 'FIRED', fired_at: ago(45) });
-    expect(long.pushNotificationService.sendWbtReminder).toHaveBeenCalled();
+    for (const secondDose of [{ status: 'ACTIVE' }, { status: 'FIRED', fired_at: ago(10) }, { status: 'FIRED', fired_at: ago(20), dose_given_at: ago(5) }] as Array<Partial<CareReminderRecord>>) {
+      const { pushNotificationService } = await run(secondDose);
+      expect(pushNotificationService.sendWbtReminder).toHaveBeenCalled();
+    }
   });
 });

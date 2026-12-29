@@ -129,27 +129,12 @@ export class PostgresLowRiskAlertRepository implements LowRiskStore {
       );
       return result.rows.map((row) => ({ reading_at: new Date(row.reading_at).toISOString(), glucose_mgdl: Number(row.glucose_mgdl), alarm: row.alarm, rules_warning: row.rules_warning }));
     },
-    save: async (patientId: string, result: LowComparison, now: Date): Promise<{ notified: boolean }> => {
-      const saved = await this.pool.query<{ notified_at: Date | null }>(
+    save: async (patientId: string, result: LowComparison, now: Date): Promise<void> => {
+      await this.pool.query(
         `INSERT INTO prediction_low_comparisons (patient_id, result, computed_at) VALUES ($1::uuid, $2::jsonb, $3)
-         ON CONFLICT (patient_id) DO UPDATE SET result = EXCLUDED.result, computed_at = EXCLUDED.computed_at
-         RETURNING notified_at`,
+         ON CONFLICT (patient_id) DO UPDATE SET result = EXCLUDED.result, computed_at = EXCLUDED.computed_at`,
         [patientId, JSON.stringify(result), now.toISOString()],
       );
-      return { notified: Boolean(saved.rows[0]?.notified_at) };
-    },
-    /** Active iPhones of the patient's owners, one per push token. */
-    listOwnerPushTokens: async (patientId: string): Promise<string[]> => {
-      const result = await this.pool.query<{ push_token: string }>(
-        `SELECT DISTINCT d.push_token FROM patient_devices d
-          WHERE d.patient_id = $1::uuid AND d.platform = 'ios' AND d.active = true AND d.user_id IS NOT NULL
-            AND EXISTS (SELECT 1 FROM caregiver_relationships r WHERE r.user_id = d.user_id AND r.patient_id = d.patient_id AND r.is_owner)`,
-        [patientId],
-      );
-      return result.rows.map((row) => row.push_token);
-    },
-    markNotified: async (patientId: string, now: Date): Promise<void> => {
-      await this.pool.query(`UPDATE prediction_low_comparisons SET notified_at = $2 WHERE patient_id = $1::uuid AND notified_at IS NULL`, [patientId, now.toISOString()]);
     },
   };
 

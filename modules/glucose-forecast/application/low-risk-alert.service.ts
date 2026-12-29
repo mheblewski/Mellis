@@ -2,7 +2,7 @@ import type { GlucosePoint } from './cgm-trend';
 import type { LowRiskVerdict } from '@modules/rescue-carbs/application/rescue-detection';
 import { isPredictionExperimentEnabled, predictionFlagOn } from './prediction-engine';
 import { buildLowRiskRows, fitLowRisk, lowRiskScore, LOW_RISK_MODEL_ID, LOW_RISK_POLICY, type LowRiskParams } from './low-risk';
-import { compareLowWarnings, LOW_COMPARISON_POLICY, lowComparisonPushText, type LowComparison, type LowComparisonRow } from './low-risk-comparison';
+import { compareLowWarnings, LOW_COMPARISON_POLICY, type LowComparison, type LowComparisonRow } from './low-risk-comparison';
 
 export const LOW_RISK_ALERT_POLICY = {
   tick_ms: 60_000,
@@ -68,10 +68,8 @@ export interface LowRiskStore {
   /** The comparison of the two ways of warning (low-comparison.v1). Absent: none is made. */
   comparison?: {
     rows(patientId: string): Promise<LowComparisonRow[]>;
-    /** Stores the result; true when the owners were not yet told it is ready. */
-    save(patientId: string, result: LowComparison, now: Date): Promise<{ notified: boolean }>;
-    listOwnerPushTokens(patientId: string): Promise<string[]>;
-    markNotified(patientId: string, now: Date): Promise<void>;
+    /** Stores the result; it is read on the server only (no screen shows it since 2026-11-13, no push since 2026-11-25). */
+    save(patientId: string, result: LowComparison, now: Date): Promise<void>;
   };
 }
 
@@ -85,7 +83,6 @@ export interface LowRiskDeps {
   alertTimes?(patientId: string, sinceIso: string): Promise<string[]>;
   push: {
     sendGlucoseAlert(input: { patientId: string; pushToken: string; kind: string; title: string; body: string }): Promise<void>;
-    sendPredictionComparison?(input: { patientId: string; pushToken: string; title: string; body: string }): Promise<void>;
   };
   log?: (event: Record<string, unknown>) => void;
 }
@@ -110,6 +107,21 @@ export class LowRiskAlertService {
         await this.compareIfDue(patientId, now);
       } catch (error) {
         this.deps.log?.({ event: 'low_risk_tick_failed', patient_id: patientId, error: error instanceof Error ? error.message : String(error) });
+      }
+    }
+  }
+
+  /**
+   * A sync stored a new reading: score it with the stored fit, now. No refit and no comparison here (both are slow and
+   * can wait for the minute tick). A tick scoring the same reading at the same time is harmless: logScore keeps one.
+   */
+  async scoreReadings(now: Date): Promise<void> {
+    for (const patientId of await this.deps.store.listPatients()) {
+      try {
+        const stored = await this.deps.store.getParams(patientId);
+        if (stored) await this.scoreNewest(patientId, stored.params, now);
+      } catch (error) {
+        this.deps.log?.({ event: 'low_risk_reading_score_failed', patient_id: patientId, error: error instanceof Error ? error.message : String(error) });
       }
     }
   }
@@ -140,7 +152,7 @@ export class LowRiskAlertService {
   private readonly lastTry = new Map<string, number>();
   private readonly lastComparison = new Map<string, number>();
 
-  /** About daily, and once after a restart: the comparison is worked out again, and the owners are told once when it is ready. */
+  /** About daily, and once after a restart: the comparison is worked out again and stored. Nobody is told: the screen it pointed to is gone. */
   private async compareIfDue(patientId: string, now: Date): Promise<void> {
     const store = this.deps.store.comparison;
     if (!store) return;
@@ -149,21 +161,8 @@ export class LowRiskAlertService {
     this.lastComparison.set(patientId, now.getTime());
     const modelDecides = Boolean(this.deps.scoreOnly) && ((await this.deps.store.decidesAlert?.(patientId)) ?? true);
     const result = compareLowWarnings({ rows: await store.rows(patientId), live_source: modelDecides ? 'MODEL' : 'RULES' });
-    const { notified } = await store.save(patientId, result, now);
+    await store.save(patientId, result, now);
     this.deps.log?.({ event: 'low_comparison', patient_id: patientId, days: result.days, lows: result.lows, ready: result.ready });
-    if (!result.ready || notified || !this.deps.push.sendPredictionComparison) return;
-    let pushed = 0;
-    for (const pushToken of await store.listOwnerPushTokens(patientId)) {
-      try {
-        await this.deps.push.sendPredictionComparison({ patientId, pushToken, ...lowComparisonPushText() });
-        pushed += 1;
-      } catch (error) {
-        this.deps.log?.({ event: 'low_comparison_push_failed', patient_id: patientId, error: error instanceof Error ? error.message : String(error) });
-      }
-    }
-    // With no phone reached it is tried again at the next comparison.
-    if (pushed > 0) await store.markNotified(patientId, now);
-    this.deps.log?.({ event: 'low_comparison_ready', patient_id: patientId, pushed_to: pushed });
   }
 
   private async scoreNewest(patientId: string, params: LowRiskParams, now: Date): Promise<void> {

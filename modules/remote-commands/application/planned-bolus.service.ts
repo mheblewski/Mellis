@@ -51,8 +51,6 @@ export interface PlannedBolusServiceDeps {
     /** The commands of a chat card (its first command and its retries). */
     listForProposal?(patientId: string, proposalId: string): Promise<RemoteCommandRecord[]>;
   };
-  /** Moves the meal's WBT reminder to no earlier than this (never two doses within an hour). */
-  postponeWbtReminder?(patientId: string, mealRecordId: string, notBeforeIso: string): Promise<void>;
   log?(event: Record<string, unknown>): void;
 }
 
@@ -303,7 +301,7 @@ export class PlannedBolusService {
   /**
    * Trio said "Bolus started" for the part's command, but no loop entry matched it within the reconciler's look-back
    * (Nightscout late, or the entry grouped with another): the part is given by that command, so it does not stay
-   * "sending" on both phones, unskippable, holding the WBT reminder back.
+   * "sending" on both phones, unskippable.
    */
   async settleConfirmedUnmatched(plan: PlannedBolusRecord, now: Date): Promise<boolean> {
     const command = await this.openCommand(plan);
@@ -321,11 +319,5 @@ export class PlannedBolusService {
 
   private async afterGiven(plan: PlannedBolusRecord): Promise<void> {
     this.deps.log?.({ event: 'planned_bolus_given', planned_bolus_id: plan.id, meal_record_id: plan.meal_record_id, command_id: plan.given_command_id, loop_action_id: plan.given_loop_action_id });
-    const notBefore = new Date(Date.parse(plan.resolved_at ?? new Date().toISOString()) + SPLIT_BOLUS_POLICY.wbt_min_gap_minutes * 60_000).toISOString();
-    try {
-      await this.deps.postponeWbtReminder?.(plan.patient_id, plan.meal_record_id, notBefore);
-    } catch (error) {
-      this.deps.log?.({ event: 'planned_bolus_wbt_postpone_failed', planned_bolus_id: plan.id, error: error instanceof Error ? error.message.slice(0, 200) : 'unknown' });
-    }
   }
 }

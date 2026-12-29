@@ -393,6 +393,9 @@ private struct ChangeSectionView: View {
             if let chart = section.chart {
                 ChangeMeanChart(chart: chart, beforeLabel: section.before_label ?? "Przed", afterLabel: section.after_label ?? "Po")
             }
+            if let below54 = section.below54 {
+                Below54Strip(strip: below54)
+            }
             if toned {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .top), count: typeSize.isAccessibilitySize ? 1 : 2), spacing: 8) {
                     ForEach(section.rows, id: \.self) { ChangeTile(row: $0) }
@@ -423,6 +426,80 @@ private struct ChangeSectionView: View {
                 .padding(.horizontal, 8).padding(.vertical, 3)
                 .background(Capsule().fill(more ? PatternColors.chip : Color.primary.opacity(0.1)))
         }
+    }
+}
+
+/// Under the mean lines (role review 2026-11-24, docs/product/change-card-lows-review.md): the line hides a few long
+/// lows, so a red bar per day with its minutes under 54 in the section's hours, "Przed" and "Po" rows on one scale, a
+/// thin line for a day without one, an empty slot for a day not counted, the number only over the longest bar; then the
+/// server's sentence with the numbers.
+private struct Below54Strip: View {
+    let strip: ChangeCheck.Below54
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var longest: Int { (strip.before + strip.after).compactMap { $0 }.max() ?? 0 }
+    /// One scale for both rows: the longest day fills the row (at least 30 min, so 5 min is never a full bar).
+    private var scale: Int { max(30, longest) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(strip.title).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if longest > 0 {
+                VStack(alignment: .leading, spacing: 6) {
+                    row("Przed", strip.before, color: .secondary)
+                    row("Po", strip.after, color: PatternColors.petrol)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(spoken)
+            }
+            Text(strip.sentence).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder private func row(_ label: String, _ days: [Int?], color: Color) -> some View {
+        let name = Text(label).font(.caption).foregroundStyle(color)
+        if typeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 2) { name; bars(days) }
+        } else {
+            HStack(alignment: .bottom, spacing: 8) { name.frame(width: 44, alignment: .leading); bars(days) }
+        }
+    }
+
+    /// Bars up to 30 pt; the row holding the longest day has room for its number above.
+    private let barHeight: CGFloat = 30
+
+    private func bars(_ days: [Int?]) -> some View {
+        let labelled = days.contains { $0 == longest }
+        return HStack(alignment: .bottom, spacing: 0) {
+            ForEach(Array(days.enumerated()), id: \.offset) { _, minutes in
+                VStack(spacing: 2) {
+                    Spacer(minLength: 0)
+                    if let m = minutes, m > 0, m == longest {
+                        Text("\(m) min").font(.caption2.weight(.semibold)).monospacedDigit().fixedSize()
+                    }
+                    if let m = minutes {
+                        if m > 0 {
+                            RoundedRectangle(cornerRadius: 2, style: .continuous).fill(PatternColors.low)
+                                .frame(width: 9, height: max(4, barHeight * CGFloat(m) / CGFloat(scale)))
+                        } else {
+                            Capsule().fill(Color.secondary.opacity(0.5)).frame(width: 9, height: 1)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: labelled ? barHeight + 16 : barHeight, alignment: .bottom)
+            }
+        }
+    }
+
+    /// "Przed zmianą: 4 dni z minutami poniżej 54, najdłużej 10 minut. Po zmianie: 4 dni, najdłużej 50 minut."
+    private var spoken: String {
+        func part(_ name: String, _ days: [Int?]) -> String {
+            let low = days.compactMap { $0 }.filter { $0 > 0 }
+            guard let top = low.max() else { return "\(name): żadnego dnia" }
+            return "\(name): dni z minutami poniżej 54: \(low.count), najdłużej \(top) minut"
+        }
+        return "Słupki, każdego dnia. \(part("Przed zmianą", strip.before)). \(part("Po zmianie", strip.after))."
     }
 }
 

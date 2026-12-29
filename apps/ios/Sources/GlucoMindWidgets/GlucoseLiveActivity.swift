@@ -41,7 +41,7 @@ struct GlucoseLiveActivity: Widget {
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
                     if let pair {
-                        LivePatientColumn(model: pair.expandedFirst, alignment: .leading)
+                        LiveName(name: pair.expandedFirst.patientName, size: 13, color: pair.expandedFirst.nameColor)
                             .padding(.leading, 6)
                     } else {
                         VStack(alignment: .leading, spacing: 2) {
@@ -53,7 +53,7 @@ struct GlucoseLiveActivity: Widget {
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     if let pair {
-                        LivePatientColumn(model: pair.expandedSecond, alignment: .trailing)
+                        LiveName(name: pair.expandedSecond.patientName, size: 13, color: pair.expandedSecond.nameColor)
                             .padding(.trailing, 6)
                     } else {
                         VStack(alignment: .trailing, spacing: 3) {
@@ -65,7 +65,15 @@ struct GlucoseLiveActivity: Widget {
                     }
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    if pair == nil {
+                    if let pair {
+                        // Under the camera, where each patient has half of the island: beside it a value this
+                        // big does not fit.
+                        HStack(alignment: .top, spacing: 8) {
+                            LivePatientColumn(model: pair.expandedFirst, alignment: .leading)
+                            LivePatientColumn(model: pair.expandedSecond, alignment: .trailing)
+                        }
+                        .padding(.horizontal, 6)
+                    } else {
                         // The expanded island is at most 160 pt tall: chart and buttons must fit under the value.
                         VStack(spacing: 6) {
                             Color.clear
@@ -294,19 +302,72 @@ private struct LivePatientHalf: View {
     }
 }
 
-/// The expanded island's column for one of two patients: name, value, age, IOB.
+/// The expanded island's column for one of two patients, under their name: the value as big as fits, beside it a small
+/// arrow over the change, then "3 min · IOB 1,35 j" in one line.
 private struct LivePatientColumn: View {
     let model: LiveGlucoseModel
     let alignment: HorizontalAlignment
+    private static let valueSize: CGFloat = 54
 
     var body: some View {
         VStack(alignment: alignment, spacing: 2) {
-            LiveName(name: model.patientName, size: 13, color: model.nameColor)
-            LiveHero(model: model, size: 30)
-            LiveAgeLine(model: model)
-            LiveMetric(key: "IOB", value: model.iob, color: WidgetPalette.insulinText, size: 12)
-                .padding(.top, 2)
+            HStack(alignment: .center, spacing: 5) {
+                Text(model.valueText)
+                    .font(.system(size: Self.valueSize, weight: .bold, design: .rounded))
+                    .tracking(-1)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .foregroundStyle(model.valueColor)
+                    .staleDimmed(model.isDimmed)
+                VStack(alignment: .center, spacing: 3) {
+                    if let symbol = model.trendSymbol {
+                        HStack(spacing: -4) {
+                            ForEach(0..<(model.trendIsDouble ? 2 : 1), id: \.self) { _ in Image(systemName: symbol) }
+                        }
+                        .font(.system(size: 18, weight: .bold))
+                        .foregroundStyle(model.valueColor)
+                        .staleDimmed(model.isDimmed)
+                    }
+                    // An old change says nothing (as LiveAgeLine).
+                    if let delta = model.state.delta, !model.isOld {
+                        Text(DashboardFormat.signedDelta(delta))
+                            .font(.system(size: 15, weight: .semibold))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .foregroundStyle(model.level == .alarm ? WidgetPalette.levelText(.alarm) : Color.primary)
+                    }
+                }
+            }
+            .padding(.vertical, -Self.valueSize * 0.1)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(model.glucoseAccessibilityLabel)
+            // Never inside .fixedSize(): with the self-updating age the whole activity drew nothing (2026-10-27).
+            ageAndIOB
+                .font(.system(size: 12))
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .multilineTextAlignment(alignment == .trailing ? .trailing : .leading)
         }
+        .frame(maxWidth: .infinity, alignment: Alignment(horizontal: alignment, vertical: .top))
+    }
+
+    private var ageAndIOB: Text {
+        guard let iob = model.iob else { return age }
+        return age
+            + Text(" · IOB ").foregroundStyle(.secondary)
+            + Text(iob).fontWeight(.semibold).foregroundStyle(WidgetPalette.insulinText)
+    }
+
+    /// "3 min", "1 godz.", ticking by itself: the relative format of LiveAgeLine has no short units.
+    private var age: Text {
+        guard let reading = model.state.readingDate else { return Text("brak odczytu").foregroundStyle(.secondary) }
+        let text = Text(.durationOffset(to: reading),
+                        format: .units(allowed: [.hours, .minutes], width: .abbreviated, maximumUnitCount: 1, fractionalPart: .hide(rounded: .down)))
+        return model.isOld
+            ? text.fontWeight(.semibold).foregroundStyle(WidgetPalette.levelText(.alarm))
+            : text.foregroundStyle(.secondary)
     }
 }
 
@@ -373,6 +434,9 @@ struct LiveGlucoseModel {
 
     var level: DashboardLevel? { state.glucose.map(DashboardThresholds.glucose) }
     var valueText: String { state.glucose.map(String.init) ?? "—" }
+    var glucoseAccessibilityLabel: String {
+        state.glucose.map { "Glukoza \($0) mg/dL\(isOld ? ", nieaktualna" : "")" } ?? "Brak odczytu"
+    }
 
     /// The range colour; a stale value keeps it under the shared dimming (StaleReading).
     var valueColor: Color {
@@ -601,7 +665,7 @@ private struct LiveHero: View {
         .staleDimmed(model.isDimmed)
         .padding(.vertical, size < 24 ? 0 : -size * 0.1)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(model.state.glucose.map { "Glukoza \($0) mg/dL\(model.isOld ? ", nieaktualna" : "")" } ?? "Brak odczytu")
+        .accessibilityLabel(model.glucoseAccessibilityLabel)
     }
 }
 

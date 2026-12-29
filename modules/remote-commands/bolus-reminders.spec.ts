@@ -6,6 +6,7 @@ import {
   currentGlucose,
   glucoseRisingForSecondDose,
   parseBolusReminders,
+  mealTimePushContent,
   planBolusTabReminders,
   givenSinceMeal,
   doseAnsweringReminder,
@@ -31,6 +32,17 @@ describe('the reminders field of a Bolus tab command', () => {
     expect(parseBolusReminders([{ kind: 'SECOND_DOSE', trigger: 'GLUCOSE_RISING' }])).toEqual([{ kind: 'SECOND_DOSE', trigger: 'GLUCOSE_RISING' }]);
     expect(parseBolusReminders(undefined)).toBeNull();
     expect(parseBolusReminders([])).toBeNull();
+  });
+
+  it('takes "Pora na posiłek" once, beside the others (meal-time.v1)', () => {
+    expect(parseBolusReminders([{ kind: 'MEAL_TIME' }, { kind: 'WBT' }, { kind: 'SECOND_DOSE', trigger: 'GLUCOSE_STOPPED_FALLING' }])).toEqual([
+      { kind: 'MEAL_TIME' },
+      { kind: 'WBT' },
+      { kind: 'SECOND_DOSE', trigger: 'GLUCOSE_STOPPED_FALLING' },
+    ]);
+    expect(() => parseBolusReminders([{ kind: 'MEAL_TIME' }, { kind: 'MEAL_TIME' }])).toThrow(ValidationError);
+    expect(mealTimePushContent({ carbs_g: 45, insulin_u: 4.5, sent_at: '2026-11-25T11:34:20Z', authorized_at: '2026-11-25T11:34:00Z' }, 'Europe/Warsaw'))
+      .toEqual({ title: '🍽 Pora na posiłek · 45 g', body: 'Podano bolus 4,5 j o 12:34.' });
   });
 
   it('refuses anything else', () => {

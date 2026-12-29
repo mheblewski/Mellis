@@ -19,7 +19,7 @@ import type { RescueDoseProposal } from '@modules/rescue-carbs/application/rescu
  * (stage 5) and the missing Trio confirmation (stage 7).
  */
 export const NOW_SITUATION_POLICY = {
-  version: 'now-situation.v6',
+  version: 'now-situation.v7',
   low_mgdl: 70,
   urgent_mgdl: 54,
   /** Two readings in a row at or above these end a low episode. */
@@ -65,6 +65,17 @@ export const NOW_SITUATION_POLICY = {
    * state (7, 7b, 8g) at once too (owner, 2026-11-21; docs/product/urgent-rise-replay-2026-11-21.md).
    */
   forecast_rise_exit_mgdl_per_5min: 10,
+
+  /**
+   * v7 (owner, 2026-11-25; docs/product/meal-countdown-review.md): a bolus sent from the Bolus tab with "Za 15 min" dates
+   * its carbs later in the loop. Until then Teraz counts down to the meal ("Posiłek za 12 min"); a command older than
+   * this is not read.
+   */
+  meal_later_max_minutes: 60,
+  /** While counting down: below this, or below the second while falling this fast, the meal may start at once. */
+  meal_later_early_mgdl: 90,
+  meal_later_early_falling_mgdl: 110,
+  meal_later_early_fall_mgdl_per_5min: 6,
 
   /** After "Podano": this long on both phones to take it back. */
   undo_seconds: 5,
@@ -336,6 +347,13 @@ export interface NowRemoteBolus {
   carbs_g: number;
   /** PARTIAL: the loop delivered less, so the dose in Nightscout differs. */
   status: 'SUCCEEDED' | 'PARTIAL';
+  /** v7: when the loop has the carbs, for a meal eaten later ("Za 15 min"); null or absent: with the bolus. */
+  carbs_at?: string | null;
+  /**
+   * v7: a bolus-only retry (carbs_g 0) of a "Za 15 min" command whose carbs the loop kept while refusing its bolus: that
+   * meal's grams (its carbs_at is the first command's). Null otherwise.
+   */
+  later_carbs_g?: number | null;
   by_user_id: string;
   by_name: string | null;
   by_gender: CaregiverGender | null;
@@ -391,7 +409,7 @@ export interface NowSituationInput {
   /** The dose from rescue-dose for this evaluation, computed on demand so a low without an alert has one too. */
   dose: RescueDoseProposal | null;
   /**
-   * The pushed rescue alert still open. `last_triggered_at`: the newest evaluation that flagged it. `grams_since`: when
+   * The pushed rescue alert still open. `last_triggered_at`: the newest reading that flagged it. `grams_since`: when
    * forecastGramsConditionHolds first held for this alert; null when it has not.
    */
   alert: { notified_at: string; last_triggered_at: string | null; grams_since?: string | null; grams?: number | null } | null;
@@ -436,7 +454,7 @@ export interface NowSituation {
   glucose: { value: number; at: string; age_minutes: number; tone: NowGlucoseTone } | null;
   /** The second number. DOSE is a fact, FORECAST_DOSE has the dashed underline, the others are time. */
   second: {
-    kind: 'DOSE' | 'SOFT_DOSE' | 'FORECAST_DOSE' | 'GIVEN' | 'CHECK' | 'NO_READING';
+    kind: 'DOSE' | 'SOFT_DOSE' | 'FORECAST_DOSE' | 'GIVEN' | 'CHECK' | 'NO_READING' | 'MEAL';
     label: string | null;
     value: string;
     unit: string | null;
@@ -451,6 +469,11 @@ export interface NowSituation {
     | null;
   /** The running check after carbs. */
   check: { carbs_at: string; carbs_g: number; due_at: string } | null;
+  /**
+   * v7: the meal a "Za 15 min" bolus waits for, while its carbs are still ahead: the phone counts the slot down from `at`
+   * and draws "posiłek 12:49" on the chart. Absent on older servers.
+   */
+  meal?: { at: string; carbs_g: number } | null;
   dose_policy_version: string | null;
   /** Quiet states only: one of these goes under the sentence (now-day-lines.v2). The phone picks. */
   day_lines?: string[];
@@ -854,6 +877,8 @@ function bolusWithoutCarbs(at: Moment): boolean {
   const bolusMs = Date.parse(bolus.at);
   if (at.ms - bolusMs > POLICY.bolus_no_carbs_minutes * MINUTE_MS) return false;
   const carbsNear = at.input.carbs.some((entry) => Math.abs(Date.parse(entry.at) - bolusMs) <= POLICY.meal_carbs_bolus_match_minutes * MINUTE_MS);
+  // v7: Teraz reads carbs up to now, so the carbs of a "Za 15 min" bolus are not among them yet (critic, 2026-11-25).
+  if (!carbsNear && laterMeal(at) !== null) return false;
   return !carbsNear && at.latest.value - activeInsulinUnits(at)! * isf < POLICY.bolus_no_carbs_after_insulin_mgdl;
 }
 
@@ -2025,8 +2050,10 @@ function build(state: NowSituationState, at: Moment): NowSituation {
       break;
   }
 
+  // v7: a "Za 15 min" bolus whose meal is still ahead speaks for itself (with its sender), so the caregiver line yields.
+  const later = laterMeal(at);
   // Another caregiver's bolus (v4): above everything but the lows, the pump, missing data and other actions.
-  const caregiverBolus = caregiverBolusLine(at);
+  const caregiverBolus = later ? null : caregiverBolusLine(at);
   if (caregiverBolus) {
     // Lows, forecast lows, checks, missing data and a stopped pump keep the sentence even when it is empty.
     const leads = !/^[5-9P]/.test(state);
@@ -2036,8 +2063,18 @@ function build(state: NowSituationState, at: Moment): NowSituation {
       sentence = caregiverBolus;
     } else if (detail === null) detail = caregiverBolus;
   }
+  if (later) {
+    const words = laterMealWords(at, later, state, second !== null);
+    if (words.second) second = words.second;
+    if (words.takesSentence) {
+      sentence = words.sentence;
+      detail = words.detail;
+    } else {
+      detail = [detail, words.under].filter(Boolean).join(' ') || null;
+    }
+  }
   // v5: a planned meal soon, or one that passed with nothing entered, below the bolus line and the safety states.
-  const meal = caregiverBolus && sentence === caregiverBolus ? null : mealWords(at, state);
+  const meal = later || (caregiverBolus && sentence === caregiverBolus) ? null : mealWords(at, state);
   if (meal) {
     sentence = meal.sentence;
     detail = meal.detail;
@@ -2060,9 +2097,82 @@ function build(state: NowSituationState, at: Moment): NowSituation {
     detail,
     action,
     check: entry && dueMs !== null ? { carbs_at: entry.at, carbs_g: Math.round(entry.grams), due_at: new Date(dueMs).toISOString() } : null,
-    dose_policy_version: second && second.kind !== 'CHECK' && second.kind !== 'NO_READING' ? input.dose?.policy_version ?? null : null,
+    meal: later && later.given ? { at: new Date(later.carbsMs).toISOString(), carbs_g: later.carbs_g } : null,
+    dose_policy_version: second && second.kind !== 'CHECK' && second.kind !== 'NO_READING' && second.kind !== 'MEAL' ? input.dose?.policy_version ?? null : null,
     link,
   };
+}
+
+/** A "Za 15 min" command whose carbs are still ahead (v7). `given`: the loop gave its bolus (PARTIAL: carbs only). */
+interface LaterMeal {
+  bolusMs: number;
+  carbsMs: number;
+  carbs_g: number;
+  units: number;
+  given: boolean;
+  author: NowRemoteBolus;
+}
+
+/** The newest remote command of the last hour with carbs dated after now; null when there is none. */
+function laterMeal(at: Moment): LaterMeal | null {
+  if (!at.isNow) return null;
+  const fromMs = at.ms - POLICY.meal_later_max_minutes * MINUTE_MS;
+  const found = (at.input.remote_boluses ?? [])
+    .map((remote) => ({
+      remote,
+      bolusMs: Date.parse(remote.at),
+      carbsMs: remote.carbs_at ? Date.parse(remote.carbs_at) : Number.NaN,
+      grams: remote.carbs_g > 0 ? remote.carbs_g : remote.later_carbs_g ?? 0,
+    }))
+    .filter(({ bolusMs, carbsMs, grams }) => grams > 0 && Number.isFinite(carbsMs) && carbsMs > at.ms
+      && bolusMs >= fromMs && bolusMs <= at.ms && carbsMs - at.ms <= POLICY.meal_later_max_minutes * MINUTE_MS)
+    // The nearest meal first (two "Za 15 min" in a row count down to the first); for one meal, a given bolus (the retry
+    // after "carbs stored, bolus refused") before the refused one.
+    .sort((left, right) => left.carbsMs - right.carbsMs || (left.remote.status === 'SUCCEEDED' ? 0 : 1) - (right.remote.status === 'SUCCEEDED' ? 0 : 1))[0];
+  if (!found) return null;
+  const { remote, bolusMs, carbsMs, grams } = found;
+  return { bolusMs, carbsMs, carbs_g: Math.round(grams), units: remote.units, given: remote.status === 'SUCCEEDED', author: remote };
+}
+
+/**
+ * The countdown's words (v7, role review 2026-11-25). The slot "Posiłek za 12 min" when it is free and the bolus was
+ * given, beside it only another caregiver's bolus; without the slot the sentence says the carbs are already in the loop
+ * ("już": nobody enters them twice), with the sender when it was someone else. Where a low, a check, missing data or the pump hold the line, one sentence goes under it.
+ * While glucose is low enough that waiting costs more than it gives, it says the meal may start at once (diabetologist).
+ */
+function laterMealWords(at: Moment, meal: LaterMeal, state: NowSituationState, slotTaken: boolean): {
+  second: NonNullable<NowSituation['second']> | null;
+  takesSentence: boolean;
+  sentence: string;
+  detail: string | null;
+  under: string;
+} {
+  const names = loopSystemNames(at.input.loop.system);
+  const when = clock(meal.carbsMs, at.minuteOf);
+  const minutesLeft = Math.max(1, Math.ceil((meal.carbsMs - at.ms) / MINUTE_MS));
+  const value = at.latest && (at.ageMinutes ?? Infinity) <= POLICY.stale_minutes ? at.latest.value : null;
+  // The planned meal's rule: lows, forecasts, checks, missing data, the pump, ketones and doses in doubt keep their words.
+  const safety = mealYields(state);
+  const viewer = at.input.viewer_user_id ?? null;
+  const own = viewer !== null && meal.author.by_user_id === viewer;
+  const carbsLine = `Węgle ${meal.carbs_g} g są już w ${names.locative} na ${when}.`;
+  const sender = own ? null : caregiverWords(meal.author.by_name, meal.author.by_gender);
+  const bolusLine = meal.given && sender ? `${sender.who} ${sender.gave} bolus ${unitsWords(meal.units)} o ${clock(meal.bolusMs, at.minuteOf)}.` : null;
+  const early = meal.given && value !== null && (value < POLICY.meal_later_early_mgdl
+    || (value < POLICY.meal_later_early_falling_mgdl && (at.delta ?? 0) <= -POLICY.meal_later_early_fall_mgdl_per_5min));
+  // The slot gives way to lows, forecasts, checks, missing data and the pump, even when they leave it empty.
+  const second = meal.given && !slotTaken && !safety ? { kind: 'MEAL' as const, label: 'Posiłek za', value: `${minutesLeft} min`, unit: null, note: null } : null;
+  if (safety) {
+    const lowNow = value !== null && value < POLICY.low_mgdl;
+    return { second, takesSentence: false, sentence: '', detail: null, under: meal.given && lowNow ? 'Posiłek najlepiej zacząć od razu.' : `Posiłek jest o ${when}.` };
+  }
+  if (early) {
+    return { second, takesSentence: true, sentence: `Można zacząć posiłek od razu, bez czekania do ${when}.`, detail: bolusLine, under: '' };
+  }
+  // The countdown says it on its own (owner 2026-12-09): beside "Posiłek za 5 min" only another caregiver's bolus.
+  if (second) return { second, takesSentence: true, sentence: bolusLine ?? '', detail: null, under: '' };
+  const sentence = [bolusLine, carbsLine, meal.given ? null : 'Bolus nie został podany.'].filter(Boolean).join(' ');
+  return { second, takesSentence: true, sentence, detail: null, under: '' };
 }
 
 /** States whose sentence a planned meal never takes: lows, forecasts, checks, missing data, the pump, ketones, doses in doubt. */

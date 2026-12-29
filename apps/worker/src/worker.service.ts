@@ -1,3 +1,4 @@
+import { lowRiskOnReading } from '@modules/glucose-forecast/application/low-risk-on-reading';
 import { glucoseReadingSignal } from '@modules/glucose-alerts/application/glucose-reading-signal';
 import { mealWbtForAi, WbtDoseProposalSession, type WbtCurrentProposal } from '@modules/meal-wbt/application/wbt-dose-proposal-tool';
 import { ChatSimulationSession } from '@modules/chat-simulation/application/simulation-session';
@@ -48,7 +49,7 @@ import { buildDailyInsulinTotals, type DailyInsulinTotals, type InsulinDeliveryE
 import { deriveRecommendationDecision } from '@modules/recommendations/application/recommendation-policy';
 import { RemoteCommandReconciler } from '@modules/remote-commands/application/remote-command-reconciler';
 import { PlannedBolusService } from '@modules/remote-commands/application/planned-bolus.service';
-import { estimatePlannedBolus, OPEN_PLANNED_BOLUS_STATUSES, plannedBolusCalculatorLine, plannedBolusExpiresAtMs, SPLIT_BOLUS_POLICY, plannedBolusPushContent, plannedDoseCarbs, planTrigger, type PlannedBolusReadiness, type PlannedBolusRecord } from '@modules/remote-commands/application/split-bolus';
+import { estimatePlannedBolus, OPEN_PLANNED_BOLUS_STATUSES, plannedBolusCalculatorLine, plannedBolusExpiresAtMs, plannedBolusPushContent, plannedDoseCarbs, planTrigger, type PlannedBolusReadiness, type PlannedBolusRecord } from '@modules/remote-commands/application/split-bolus';
 import { plannedBolusReadinessFrom } from '@modules/remote-commands/application/deferred-bolus';
 import { pumpBolusStep } from '@modules/remote-commands/application/remote-command-policy';
 import { PostgresPlannedBolusRepository } from '@infra/db/postgres-planned-boluses.repository';
@@ -64,7 +65,7 @@ import { remoteCommandContextFrom } from '@modules/remote-commands/application/r
 import { mealForecastDataFrom } from '@modules/remote-commands/application/meal-dose-forecast';
 import { highGlucoseSafetyInputsFrom } from '@modules/remote-commands/application/high-glucose-safety';
 import { CareReminderSession, careReminderPushContent, careReminderReadiness } from '@modules/care-reminders/application/care-reminders';
-import { currentGlucose, DOSE_GIVEN_WINDOW_MINUTES, doseAnsweringReminder, doseGivenPushContent, givenSinceMeal, planBolusTabReminders, secondDoseGivenBefore, secondDosePushContent, secondDoseReadiness, secondDoseTitleAtSend, wbtWaitForSecondDose, type GivenSinceMeal } from '@modules/remote-commands/application/bolus-reminders';
+import { currentGlucose, DOSE_GIVEN_WINDOW_MINUTES, doseAnsweringReminder, doseGivenPushContent, givenSinceMeal, MEAL_TIME_LATE_MINUTES, mealTimePushContent, planBolusTabReminders, secondDoseGivenBefore, secondDosePushContent, secondDoseReadiness, secondDoseTitleAtSend, type GivenSinceMeal } from '@modules/remote-commands/application/bolus-reminders';
 import { PostgresMealJournalRepository } from '@infra/db/postgres-meal-journal.repository';
 import { PostgresCareReminderRepository } from '@infra/db/postgres-care-reminders.repository';
 import { PostgresMealPlanRepository } from '@infra/db/postgres-meal-plan.repository';
@@ -543,8 +544,6 @@ const WBT_REMINDER_MAX_AGE_MINUTES = WBT_REMINDER_STALE_AFTER_MINUTES;
 const REMINDER_PUSH_TTL_MINUTES = 60;
 /** A chat reminder at a time later than this is not pushed: it is MISSED, and the bell says so. */
 const CARE_REMINDER_MAX_LATE_MINUTES = 120;
-/** A WBT reminder comes no sooner than this after the meal's second dose came unanswered (never two at once). */
-const WBT_AFTER_SECOND_DOSE_MINUTES = 30;
 
 /**
  * WORKER_JOB_TYPES as validated by ConfigModule (string[]) or raw (string). null means no restriction. Throws on an
@@ -800,7 +799,6 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
       const plannedBoluses = new PlannedBolusService({
         store: this.plannedBolusRepository,
         commands: remoteCommands,
-        postponeWbtReminder: (patientId, mealRecordId, notBeforeIso) => wbtReminders.postponeReminder(patientId, mealRecordId, notBeforeIso),
         log: (event) => this.jobLogger.log(JSON.stringify(event)),
       });
       this.plannedBolusService = plannedBoluses;
@@ -966,6 +964,9 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
         if (this.glucosePushAfterRescue) {
           this.glucosePushAfterRescue = false;
           judgedAt = runAt;
+          // The model scores the new reading first, or this run would decide on the previous reading's score.
+          const scored = await lowRiskOnReading.score(runAt);
+          if (scored === 'FAILED' || scored === 'TIMEOUT') this.jobLogger.warn(JSON.stringify({ event: 'low_risk_on_reading', result: scored }));
         }
         try {
           await this.rescueCarbAlerts.run(runAt);
@@ -3699,27 +3700,8 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
           this.jobLogger.log(JSON.stringify({ event: 'wbt_reminder_skipped', meal_record_id: reminder.meal_record_id }));
           continue;
         }
-        // A split bolus's second part still open: the WBT reminder waits for it (given: an hour after it), never two
-        // insulin reminders for one meal at once. While it waits it stays due now, so the stale skip (a worker that was
-        // down) never drops it unsent behind a part that is open for hours (audit 2026-10-26).
-        const openPart = await this.plannedBolusRepository?.latestForMeal(reminder.patient_id, reminder.meal_record_id).catch(() => null);
-        if (openPart && (openPart.status === 'SCHEDULED' || openPart.status === 'NOTIFIED')) {
-          await reminders.postponeReminder(reminder.patient_id, reminder.meal_record_id, nowIso);
-          continue;
-        }
-        // The same for a Bolus tab meal's second dose: not while it is to come, an hour after it was given, half an hour
-        // after it came unanswered (audit 2026-10-26).
-        const secondDoses = await this.careReminderRepository?.listForMeals?.(reminder.patient_id, [reminder.meal_record_id]).catch(() => []) ?? [];
-        const hold = wbtWaitForSecondDose(secondDoses, { given_gap_minutes: SPLIT_BOLUS_POLICY.wbt_min_gap_minutes, unanswered_gap_minutes: WBT_AFTER_SECOND_DOSE_MINUTES });
-        if (hold?.state === 'OPEN') {
-          await reminders.postponeReminder(reminder.patient_id, reminder.meal_record_id, nowIso);
-          continue;
-        }
-        if (hold?.state === 'NOT_BEFORE' && Date.parse(hold.at) > Date.parse(nowIso)) {
-          await reminders.postponeReminder(reminder.patient_id, reminder.meal_record_id, hold.at);
-          this.jobLogger.log(JSON.stringify({ event: 'wbt_reminder_after_second_dose', meal_record_id: reminder.meal_record_id, not_before: hold.at }));
-          continue;
-        }
+        // Always 2.5 h after the meal's first part (owner 2026-11-27): a second dose or a split part still to come, given or
+        // unanswered, never holds it back.
         if (!(await reminders.markReminder(reminder.patient_id, reminder.meal_record_id, 'SENT'))) continue;
         const timeZone = resolveHomeTimeZone();
         const given = await this.givenSinceMealFor(reminder.patient_id, record.started_at, new Date(nowIso), timeZone);
@@ -3789,6 +3771,8 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
       await step('care_reminders', () => this.processCareReminders(nowIso));
       // Pushes before planned meals and about meals with no dose (meal-plan.v1).
       await step('meal_plan', () => this.processMealPlan(nowIso));
+      // "Pora na posiłek" for a "Za 15 min" bolus that asked for it (meal-time.v1).
+      await step('meal_time', () => this.processMealTimes(nowIso));
       // A caregiver gave the dose a meal's reminder asked for: the other caregivers are told (after the reconciler,
       // which names who sent it).
       await step('dose_news', () => this.processReminderDoseNews(nowIso));
@@ -3796,6 +3780,33 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
       await step('push_outbox', () => this.pushOutbox.retryDue(new Date(nowIso)));
     } finally {
       this.loopActionsRunning = false;
+    }
+  }
+
+  /**
+   * "Pora na posiłek" (meal-time.v1, owner 2026-11-25): a Bolus tab bolus with "Za 15 min" whose caregiver asked for it,
+   * once its carbs fall due and only when its bolus was given. Every phone gets it; in a phone's quiet hours only the bolus
+   * giver's (quiet-hours.ts). The outbox's key sends it once. Never throws.
+   */
+  private async processMealTimes(nowIso: string): Promise<void> {
+    const repo = this.remoteCommandRepository;
+    if (!repo) return;
+    try {
+      const due = await repo.listDueMealTimes(nowIso, MEAL_TIME_LATE_MINUTES);
+      const timeZone = resolveHomeTimeZone();
+      for (const command of due) {
+        const { title, body } = mealTimePushContent(command, timeZone);
+        const result = await this.pushOutbox.dispatch({
+          dedupeKey: `meal-time:${command.id}`,
+          patientId: command.patient_id,
+          request: { kind: 'meal_time', sender_user_id: command.user_id, input: { patientId: command.patient_id, commandId: command.id, title, body } },
+          ttlMinutes: MEAL_TIME_LATE_MINUTES,
+          now: new Date(nowIso),
+        });
+        if (result) this.jobLogger.log(JSON.stringify({ event: 'meal_time_sent', remote_command_id: command.id, devices: result.delivered, retrying: result.retrying }));
+      }
+    } catch (error) {
+      this.jobLogger.warn(JSON.stringify({ event: 'meal_time_failed', error_code: safeJobErrorCode(error) }));
     }
   }
 

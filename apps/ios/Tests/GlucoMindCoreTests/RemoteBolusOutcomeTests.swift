@@ -37,8 +37,8 @@ final class RemoteBolusOutcomeTests: XCTestCase {
         func send(_ draft: RemoteCommandDraft) async -> RemoteSendOutcome { .sent(RemoteBolusOutcomeTests.command(status: "SENT", message: nil)) }
     }
 
-    nonisolated static func command(status: String, message: String?, mealRecordID: String? = nil, id: String = "rc1", insulin: Double = 3, authorizedAt: String = "2026-10-23T12:00:00Z") -> RemoteCommand {
-        RemoteCommand(id: id, status: status, status_message: message, source: "BOLUS_SCREEN", carbs_g: 30, insulin_u: insulin, icr_g_per_u: 10, meal_description: nil, conversation_id: nil, proposal_id: nil, sent_by_me: true, authorized_at: authorizedAt, send_deadline: "2026-10-23T12:02:00Z", sent_at: "2026-10-23T12:00:01Z", answered_at: nil, meal_record_id: mealRecordID, loop_action_id: nil, warnings: [])
+    nonisolated static func command(status: String, message: String?, mealRecordID: String? = nil, id: String = "rc1", insulin: Double = 3, authorizedAt: String = "2026-10-23T12:00:00Z", loopActionID: String? = nil) -> RemoteCommand {
+        RemoteCommand(id: id, status: status, status_message: message, source: "BOLUS_SCREEN", carbs_g: 30, insulin_u: insulin, icr_g_per_u: 10, meal_description: nil, conversation_id: nil, proposal_id: nil, sent_by_me: true, authorized_at: authorizedAt, send_deadline: "2026-10-23T12:02:00Z", sent_at: "2026-10-23T12:00:01Z", answered_at: nil, meal_record_id: mealRecordID, loop_action_id: loopActionID, warnings: [])
     }
 
     private func sent(_ api: HistoryAPI, hold: TimeInterval = 0, saveAsMeal: Bool = true) async -> RemoteBolusViewModel {
@@ -236,6 +236,19 @@ final class RemoteBolusOutcomeTests: XCTestCase {
         XCTAssertEqual(viewModel.describableMealID, "m1")
         viewModel.carbsText = "25"
         XCTAssertFalse(viewModel.offersMealDescription, "gone with the card")
+    }
+
+    // 2026-11-24: the 16th retry was linked to the loop's entry without a meal; "Zapisuję posiłek…" spun for good.
+    func testADoseLinkedWithoutAMealStopsWaitingForOne() async {
+        let api = HistoryAPI()
+        let viewModel = await sent(api)
+        api.statuses = [("SUCCEEDED", "Bolus podany")]
+        await viewModel.refreshRecent()
+        XCTAssertFalse(viewModel.givenMealNotComing, "not linked yet: the meal may still come")
+        api.commands = [RemoteBolusOutcomeTests.command(status: "SUCCEEDED", message: "Bolus podany", loopActionID: "a1")]
+        await viewModel.refreshRecent()
+        XCTAssertTrue(viewModel.givenMealNotComing)
+        XCTAssertNil(viewModel.describableMealID)
     }
 
     func testADoseNotSavedAsAMealOffersNoDescription() async {

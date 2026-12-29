@@ -20,8 +20,6 @@ export const SPLIT_BOLUS_POLICY = {
   version: 'split-bolus.v1',
   /** A part nobody gave this long after it was due (or after its reminder came anyway) expires. */
   expire_after_due_minutes: 120,
-  /** The WBT reminder comes at least this long after the second part was given (never two doses within an hour). */
-  wbt_min_gap_minutes: 60,
 } as const;
 
 /**

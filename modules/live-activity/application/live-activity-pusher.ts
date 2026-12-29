@@ -33,6 +33,14 @@ export const LIVE_ACTIVITY_RENEW_AFTER_MS = (7 * 60 + 45) * 60_000;
 /** A start (or an activity the phone saw end) waits this long before the next start: never a burst of activities. */
 export const LIVE_ACTIVITY_START_RETRY_MS = 30 * 60_000;
 /**
+ * A start of the server's own that the phone never answered (no update token came back) is not repeated every
+ * LIVE_ACTIVITY_START_RETRY_MS: each push-to-start that reaches the phone makes an activity even when the app cannot run
+ * to report it (a phone that restarted and stayed locked: 2026-11-24, a stack of activities frozen on readings 3-4 h
+ * old). The next start waits for the phone (its update token, or an end it saw) or, at the latest, this long, when iOS
+ * has ended the unanswered one.
+ */
+export const LIVE_ACTIVITY_UNANSWERED_START_RETRY_MS = LIVE_ACTIVITY_RENEW_AFTER_MS;
+/**
  * Two patients: at most one update push a minute per phone, each carrying both patients' newest readings. A reading of
  * the other patient that comes within a minute of the last push waits for the next tick after that minute (worst
  * case ~75 s late: 60 s plus one 15 s tick), so two sensors never double the push rate (two 1-minute sensors stay at one
@@ -129,6 +137,7 @@ export class LiveActivityPusher {
       if (!subscription.start_token) return;
       const requestedMs = subscription.start_requested_at ? Date.parse(subscription.start_requested_at) : NaN;
       if (Number.isFinite(requestedMs) && now.getTime() - requestedMs < LIVE_ACTIVITY_START_RETRY_MS) return;
+      if (Number.isFinite(requestedMs) && unansweredStart(subscription) && now.getTime() - requestedMs < LIVE_ACTIVITY_UNANSWERED_START_RETRY_MS) return;
       if (subscription.update_token) {
         await this.send(subscription.update_token, liveActivityEndAps(state, now)).catch(() => undefined);
       }
@@ -212,6 +221,15 @@ export function staleNudgeDue(readings: LiveActivityReadings, lastPushAt: string
 
 function isUrgent(state: LiveActivityContentState): boolean {
   return [state.glucose, ...(state.others ?? []).map((other) => other.glucose)].some((value) => value !== null && value !== undefined && value < URGENT_BELOW_MG_DL);
+}
+
+/**
+ * The last start was the server's own and the phone has not answered it: markStartRequested sets start_requested_at and
+ * last_push_at to the same instant, and the phone's reports either clear start_requested_at (an update token) or set it
+ * anew without a push (an end it saw, switched on), so the two differ once the phone has spoken.
+ */
+function unansweredStart(subscription: LiveActivitySubscription): boolean {
+  return !subscription.update_token && subscription.start_requested_at !== null && sameInstant(subscription.start_requested_at, subscription.last_push_at);
 }
 
 function sameInstant(a: string, b: string | null): boolean {

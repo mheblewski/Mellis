@@ -96,6 +96,21 @@ export class PushNotificationService {
     }, `planned-bolus:${input.plannedBolusId}`, options);
   }
 
+  /**
+   * "Pora na posiłek" (meal-time.v1): the meal of a "Za 15 min" bolus is due. Opens Teraz. `quiet.ownBolus` says whether
+   * this phone is the bolus giver's, the one phone it reaches in quiet hours.
+   */
+  async sendMealTimeReminder(input: { patientId: string; pushToken: string; commandId: string; title: string; body: string }, options: SendOptions = {}): Promise<void> {
+    const routePath = `/patients/${input.patientId}`;
+    await this.send({
+      platform: 'ios',
+      pushToken: input.pushToken,
+      title: input.title,
+      body: input.body,
+      payload: { type: 'meal_time', patientId: input.patientId, remoteCommandId: input.commandId, routePath, universalLink: `${APP_LINK_ORIGIN}${routePath}` },
+    }, `meal-time:${input.commandId}`, options);
+  }
+
   /** Before a planned meal, or about one with no dose (meal-plan.v1): opens the planned meal. */
   async sendMealPlanReminder(input: { patientId: string; pushToken: string; entryId: string; variant: 'REMINDER' | 'MISSED' | 'EATEN' | 'EATEN_AGAIN' | 'MOVEMENT'; title: string; body: string }, options: SendOptions = {}): Promise<void> {
     const routePath = `/patients/${input.patientId}/meal-plan/${input.entryId}`;
@@ -320,22 +335,6 @@ export class PushNotificationService {
   }
 
   /**
-   * The comparison of the two ways of warning about a low is ready (low-comparison.v1): once, to the owners' phones,
-   * with one entry in the bell. A tap opens the patient; the result is in Ustawienia under the experiment's switch.
-   */
-  async sendPredictionComparison(input: { patientId: string; pushToken: string; title: string; body: string }): Promise<void> {
-    const routePath = `/patients/${input.patientId}`;
-    await this.send({
-      platform: 'ios',
-      pushToken: input.pushToken,
-      title: input.title,
-      body: input.body,
-      collapseId: `prediction-comparison-${input.patientId}`,
-      payload: { type: 'prediction_comparison', patientId: input.patientId, routePath, universalLink: `${APP_LINK_ORIGIN}${routePath}` },
-    }, `prediction-comparison:${input.patientId}`);
-  }
-
-  /**
    * GlucoMind's answer to the caregiver's question is ready, or failed for good (answer-ready-push.v1). Only the asking
    * caregiver's phones get it, and the app shows no banner while it is open. Not kept in the bell history: the answer
    * is in the chat. One push per question on a phone: a resend replaces it (collapse id).
@@ -400,6 +399,7 @@ export class PushNotificationService {
       case 'care_reminder': return this.sendCareReminder({ ...request.input, pushToken: '' }, recordOnly);
       case 'dose_given': return this.sendDoseGiven({ ...request.input, pushToken: '' }, recordOnly);
       case 'meal_plan': return this.sendMealPlanReminder({ ...request.input, pushToken: '' }, recordOnly);
+      case 'meal_time': return this.sendMealTimeReminder({ ...request.input, pushToken: '' }, recordOnly);
       // Not in the bell: the package waits in the app.
       case 'remote_settings_handoff': return;
     }

@@ -56,6 +56,15 @@ final class TherapyPatternsTests: XCTestCase {
         XCTAssertEqual(section.rows.map(\.isBetter), [false, true, false])
         XCTAssertEqual(section.chart?.to_minute, 1620)
         XCTAssertEqual(section.chart?.after.last, [1620, 128])
+        XCTAssertNil(section.below54)
+    }
+
+    func testChangeSectionDecodesMinutesUnder54PerDay() throws {
+        let change = #"{"key":"CHANGE_CHECK.2026-11-06","title":"Zmiana z 6.11","ready":true,"changes":[],"day":14,"of":14,"rows":[],"sections":[{"title":"t","before_days":14,"after_days":14,"rows":[],"below54":{"title":"Minuty poniżej 54 w godzinach 18:00–3:00, każdego dnia","before":[0,10,null],"after":[50,0,5],"sentence":"W tych godzinach glukoza była poniżej 54 w 1 dniu przed zmianą i w 2 dniach po zmianie."}}]}"#
+        let strip = try XCTUnwrap(try view(patterns: "", change: change).change_check?.sections?.first?.below54)
+        XCTAssertEqual(strip.before, [0, 10, nil])
+        XCTAssertEqual(strip.after, [50, 0, 5])
+        XCTAssertTrue(strip.sentence.hasPrefix("W tych godzinach"))
     }
 
     func testOpenedPatternIsNoLongerNewOnTeraz() throws {

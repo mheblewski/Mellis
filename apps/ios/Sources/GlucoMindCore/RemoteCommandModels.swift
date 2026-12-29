@@ -25,6 +25,17 @@ public struct RemoteCommandNotice: Codable, Equatable, Hashable, Sendable {
     public var isDanger: Bool { severity == "DANGER" }
 }
 
+extension [RemoteCommandNotice] {
+    /// Insulin while low: the server wants `low_glucose_confirmed`.
+    var asksAboutLow: Bool { contains { $0.code == "INSULIN_WHILE_LOW" } }
+    /// An earlier remote bolus that may have gone: the server wants `pump_checked`.
+    var asksAboutPump: Bool { contains { $0.code == "UNCONFIRMED_REMOTE_BOLUS" } }
+    /// One of them was not confirmed in its own words yet.
+    func needsStep(lowGlucoseConfirmed: Bool, pumpChecked: Bool) -> Bool {
+        (asksAboutLow && !lowGlucoseConfirmed) || (asksAboutPump && !pumpChecked)
+    }
+}
+
 /// What the caregiver sees before confirming: glucose, the loop and the last bolus behind the checks.
 public struct RemoteCommandContextView: Codable, Equatable, Sendable {
     public struct Glucose: Codable, Equatable, Sendable {
@@ -212,6 +223,9 @@ public struct HigherDoseBreakdown: Codable, Equatable, Sendable {
 /// include a dose not yet given, so the chart labels it with the loop's name (the ⓘ says "bez tej dawki") and `total_with_dose` checks the dose.
 public struct BolusForecastChart: Codable, Equatable, Sendable {
     public let start: String
+    /// When the loop computed the forecast the line follows (nil: no fresh loop forecast, or an older server). After a
+    /// bolus the tab waits for this, not for `start`: a new reading does not mean the loop counted the bolus.
+    public var loop_computed_at: String? = nil
     public let step_minutes: Int
     /// LOOP, CGM_TREND or FLAT.
     public let baseline_source: String
@@ -376,6 +390,14 @@ public struct BolusForecastChart: Codable, Equatable, Sendable {
     public var lowDate: Date? { low_at.flatMap(ServerDate.parse) }
 }
 
+extension BolusForecastChart {
+    /// The dose on the form is carbs / ICR's own (no excess): its dashed line is the loop's line itself, drawn so a dose
+    /// on the form always has its line (review 2026-11-14).
+    public var drawsDoseLineOverLoop: Bool {
+        isLoopOnly && excessLine == nil && baseline_source == "LOOP" && insulin_u > 0 && carbs_g > 0 && baseline.count >= 2
+    }
+}
+
 /// The meal a command's carbs are for; GlucoMind creates it once Trio's carb entry is in Nightscout.
 public struct RemoteCommandMeal: Codable, Equatable {
     public struct Macros: Codable, Equatable, Sendable {
@@ -423,6 +445,8 @@ public enum BolusReminder: Equatable, Hashable, Sendable, Encodable {
     case secondDoseAfter(minutes: Int)
     /// rest-later.v1: a second dose once glucose has stopped falling (at the latest 3 h on).
     case secondDoseWhenStoppedFalling
+    /// meal-time.v1: with "Za 15 min", "Pora na posiłek" when the carbs fall due.
+    case mealTime
 
     private enum CodingKeys: String, CodingKey { case kind, trigger, minutes }
 
@@ -441,6 +465,8 @@ public enum BolusReminder: Equatable, Hashable, Sendable, Encodable {
         case .secondDoseWhenStoppedFalling:
             try container.encode("SECOND_DOSE", forKey: .kind)
             try container.encode("GLUCOSE_STOPPED_FALLING", forKey: .trigger)
+        case .mealTime:
+            try container.encode("MEAL_TIME", forKey: .kind)
         }
     }
 }
@@ -843,4 +869,29 @@ public final class InMemoryIcrScheduleStore: IcrScheduleStoring {
     public init() {}
     public func load(patientID: String) -> IcrScheduleStore.Saved? { saved[patientID.lowercased()] }
     public func save(_ saved: IcrScheduleStore.Saved, patientID: String) { self.saved[patientID.lowercased()] = saved }
+}
+
+/// After "Podano" on the Bolus tab: the chart's forecast is from before the bolus until the loop recalculates.
+/// 2026-11-24 (owner: "najczęściej nie przelicza po bolusie"): the tab waited for a reading newer than the bolus, which
+/// is not the loop's recalculation (a new reading with the pump not answering still showed the line from before) and
+/// takes up to 5 min; Trio recalculates right after a bolus, so its computation time ends the wait.
+public enum LoopAfterBolus {
+    /// The wait ends by itself this long after the bolus.
+    public static let window: TimeInterval = 15 * 60
+    /// From here the status line says the loop has not sent a new forecast (no loader).
+    public static let late: TimeInterval = 6 * 60
+
+    /// Whether the chart still waits for the loop to count the bolus given at `givenAt`.
+    public static func waiting(forecast: BolusForecastChart?, givenAt: Date, now: Date) -> Bool {
+        guard now.timeIntervalSince(givenAt) < window else { return false }
+        guard let forecast, let start = ServerDate.parse(forecast.start) else { return true }
+        // No fresh loop forecast (the line follows the CGM trend) or an older server: a newer reading is all there is.
+        let computed = forecast.loop_computed_at.flatMap(ServerDate.parse) ?? start
+        return computed < givenAt
+    }
+
+    /// The wait has gone on past `late`.
+    public static func isLate(givenAt: Date, now: Date) -> Bool {
+        now.timeIntervalSince(givenAt) > late
+    }
 }

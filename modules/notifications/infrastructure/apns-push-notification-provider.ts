@@ -125,7 +125,7 @@ export class ApnsPushNotificationProvider implements PushNotificationProvider, L
             routePath: notification.payload.routePath,
             universalLink: notification.payload.universalLink,
           }
-        : notification.payload.type === 'site_change' || notification.payload.type === 'app_update' || notification.payload.type === 'prediction_comparison'
+        : notification.payload.type === 'site_change' || notification.payload.type === 'app_update' || notification.payload.type === 'prediction_comparison' || notification.payload.type === 'meal_time'
         ? {
             type: notification.payload.type,
             patientId: notification.payload.patientId,

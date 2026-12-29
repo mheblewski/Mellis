@@ -178,7 +178,7 @@ private struct NotificationHistoryRow: View {
             return "exclamationmark.triangle"
         case "care_reminder":
             return "bell"
-        case "meal_plan":
+        case "meal_plan", "meal_time":
             return "fork.knife"
         case "dose_given":
             return "checkmark.circle"

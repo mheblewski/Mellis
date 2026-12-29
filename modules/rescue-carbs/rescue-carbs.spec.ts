@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { parseLoopPrediction } from '@modules/loop-system/application/loop-prediction';
 import { evaluateRescueNeed, type RescueEvaluation, type RescueReading } from './application/rescue-detection';
 import { computeRescueDose } from './application/rescue-dose';
@@ -406,6 +406,22 @@ describe('RescueCarbAlertService (rescue-carbs.v1)', () => {
     });
     return { store, pushes, logs, service };
   }
+
+  it('marks the flag for Teraz with the time of its reading, not of the check', async () => {
+    let now = NOW;
+    const readings = () => [120, 112, 105, 99, 95].map((value, index) => ({ at: new Date(now.getTime() - (62 + (4 - index) * 300) * 1000).toISOString(), value }));
+    const at = (offset: number) => new Date(now.getTime() + offset * 60_000).toISOString();
+    const { store, service } = setup(readings, () => ({ ...openaps({ deliverAt: at(-1) }, at(-1)) }));
+    const marks: Array<string | null> = [];
+    vi.stubEnv('NOW_SITUATION_ENABLED', 'true');
+    onTestFinished(() => { vi.unstubAllEnvs(); });
+    Object.assign(store, { markSituationFlags: async (_id: string, args: { lastTriggeredAt: string | null }) => { marks.push(args.lastTriggeredAt); } });
+    await service.run(now);
+    now = new Date(NOW.getTime() + 5 * 60_000);
+    await service.run(now);
+    expect(store.alerts[0].status).toBe('NOTIFIED');
+    expect(marks.at(-1)).toBe(readings().at(-1)!.at);
+  });
 
   it('pushes on the second flag with the static dose, then reminds once', async () => {
     let now = NOW;

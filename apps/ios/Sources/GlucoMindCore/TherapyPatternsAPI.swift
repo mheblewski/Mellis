@@ -99,6 +99,17 @@ public struct ChangeCheck: Decodable, Equatable {
             self.from_minute = from_minute; self.to_minute = to_minute; self.before = before; self.after = after
         }
     }
+    /// Minutes under 54 in the section's hours, a bar per day (role review 2026-11-24): `nil` for a day not counted;
+    /// empty lists when neither period went under 54 (the sentence says so).
+    public struct Below54: Decodable, Equatable, Hashable {
+        public let title: String
+        public let before: [Int?]
+        public let after: [Int?]
+        public let sentence: String
+        public init(title: String, before: [Int?], after: [Int?], sentence: String) {
+            self.title = title; self.before = before; self.after = after; self.sentence = sentence
+        }
+    }
     public let key: String
     public let title: String
     public let changes: [Change]
@@ -122,11 +133,13 @@ public struct ChangeCheck: Decodable, Equatable {
         public let direction: String?
         public let direction_label: String?
         public let chart: SectionChart?
+        public let below54: Below54?
         public init(title: String, before_days: Int, after_days: Int, rows: [Row], subtitle: String? = nil, before_label: String? = nil, after_label: String? = nil,
-                    changes: [Change]? = nil, direction: String? = nil, direction_label: String? = nil, chart: SectionChart? = nil) {
+                    changes: [Change]? = nil, direction: String? = nil, direction_label: String? = nil, chart: SectionChart? = nil, below54: Below54? = nil) {
             self.title = title; self.before_days = before_days; self.after_days = after_days; self.rows = rows
             self.subtitle = subtitle; self.before_label = before_label; self.after_label = after_label
             self.changes = changes; self.direction = direction; self.direction_label = direction_label; self.chart = chart
+            self.below54 = below54
         }
     }
     public let sections: [Section]?

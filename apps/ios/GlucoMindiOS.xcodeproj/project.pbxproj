@@ -65,6 +65,7 @@
 		3F4CB9525E5DAA07768D77E1 /* RemoteCommandModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = C62E83B175CA623364F98269 /* RemoteCommandModels.swift */; };
 		3F846EA834D4D82509A7724B /* QRCodeScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 412C9858ECBD18D131BCCCDA /* QRCodeScanner.swift */; };
 		4272C5239EF3966139872FC8 /* SpotlightTour.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6502CC38944180A2EA4E9385 /* SpotlightTour.swift */; };
+		4460FDF401C1E18FB84B54B8 /* BolusWarningViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB7FDCDABF151A3E79F1A117 /* BolusWarningViews.swift */; };
 		44E5C8BD0DA9B251199D32C7 /* DeviceKeys.swift in Sources */ = {isa = PBXBuildFile; fileRef = 319E4A2AF9A8A1B1E72F6504 /* DeviceKeys.swift */; };
 		457FFF96DE68698DB4C54BDA /* SharingViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E37029B6C026B87BAB2CBA8 /* SharingViews.swift */; };
 		458ACD0BBDDD9EF8521118FB /* GlucoMindWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 8EBC77328EB8AF0B02F53847 /* GlucoMindWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -125,6 +126,7 @@
 		8956E4AE2ACCD3A3DA363BB0 /* UniversalLinkParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93EAAB150DE5BC97D0922267 /* UniversalLinkParser.swift */; };
 		8976FF93A094155DB348B306 /* WatchWidgetPush.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F7373B0C96B3BC3635ED7F0 /* WatchWidgetPush.swift */; };
 		89E54B8883DA45F71FF224BD /* HomeWidgetGlance.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0ED08DD586E4463904382795 /* HomeWidgetGlance.swift */; };
+		8A374B8A07A9251843C3641F /* BolusWarningSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53B515B96F0F7D31D2B24AAF /* BolusWarningSheet.swift */; };
 		8A4C63CF4A3F2E43906DB5C1 /* PushNotificationManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A2AE5FE32C7E28E22478B49 /* PushNotificationManager.swift */; };
 		8B470630D425AFEFDF485294 /* LaunchSplash.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA66E94D61F8031B2E7D7BDF /* LaunchSplash.swift */; };
 		8C3C7506D785E5A684F3E759 /* SystemBrowserAuthorizationCodeFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 151D531C68AA8D6074635C8F /* SystemBrowserAuthorizationCodeFlow.swift */; };
@@ -363,6 +365,7 @@
 		4DA237A5DD243526CAD7E349 /* MealWbtView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MealWbtView.swift; sourceTree = "<group>"; };
 		5064F03B802613EFA1A4D4AC /* DashboardChartView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashboardChartView.swift; sourceTree = "<group>"; };
 		51BB9F72AA8C62713681A5E6 /* LoopQRImageReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoopQRImageReader.swift; sourceTree = "<group>"; };
+		53B515B96F0F7D31D2B24AAF /* BolusWarningSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BolusWarningSheet.swift; sourceTree = "<group>"; };
 		550DADB6916CAD223443B8A0 /* TherapySettingsCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TherapySettingsCardView.swift; sourceTree = "<group>"; };
 		55870BA5A3989989593DEFCC /* MealJournalView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MealJournalView.swift; sourceTree = "<group>"; };
 		562BE13F08BF12FF9F4798A6 /* RemoteBolusSettingsText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteBolusSettingsText.swift; sourceTree = "<group>"; };
@@ -502,6 +505,7 @@
 		F9826C6CE95DEE376BEFC0BB /* LoopRemoteCommand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoopRemoteCommand.swift; sourceTree = "<group>"; };
 		FAC25B7606F78D5EAD7AB645 /* LaunchSplashController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaunchSplashController.swift; sourceTree = "<group>"; };
 		FB2F8367F9DC645C01319E2B /* TrioRemoteSettingsViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrioRemoteSettingsViewModel.swift; sourceTree = "<group>"; };
+		FB7FDCDABF151A3E79F1A117 /* BolusWarningViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BolusWarningViews.swift; sourceTree = "<group>"; };
 		FC46C888F6BA2B5E4C1E5113 /* SituationHero.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SituationHero.swift; sourceTree = "<group>"; };
 		FD62E2FAF58AC6863F0B544D /* AnswerOptionPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnswerOptionPicker.swift; sourceTree = "<group>"; };
 		FF6DE1ACA7407720985EDE9D /* UserAiPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserAiPreferences.swift; sourceTree = "<group>"; };
@@ -592,6 +596,7 @@
 				3CB9F1164E073C12B0ED771F /* BolusCheckSummary.swift */,
 				090B4FEBF35B7472EFEFF3FE /* BolusProposalCard.swift */,
 				0657D7787361461F158DA54B /* BolusTour.swift */,
+				53B515B96F0F7D31D2B24AAF /* BolusWarningSheet.swift */,
 				13C6B7E0DEBEF95ED4580276 /* Brand.swift */,
 				73C063A162C8AC1E8A59830B /* CardDoseTimeline.swift */,
 				D9197D7FBCF6ABC6A700364E /* CareReminderCard.swift */,
@@ -763,6 +768,7 @@
 				CE303CC8FEAF896D68D12D10 /* AppContainer.swift */,
 				E337D19A546FA4CD3468290C /* AppShellView.swift */,
 				A141AB5E8D31D5F7457B8B3E /* Assets.xcassets */,
+				FB7FDCDABF151A3E79F1A117 /* BolusWarningViews.swift */,
 				45D240122AA6581F0B50F150 /* ClinicReportView.swift */,
 				5064F03B802613EFA1A4D4AC /* DashboardChartView.swift */,
 				819FA3B9B22D6E2CA0A7297E /* DashboardView.swift */,
@@ -1192,6 +1198,7 @@
 				C91237035C6762CB7E4F4D6D /* AiPreferencesView.swift in Sources */,
 				EDF960F5EA3F61CB55F4672B /* AppContainer.swift in Sources */,
 				F40081C33FAD29D21B7F7939 /* AppShellView.swift in Sources */,
+				4460FDF401C1E18FB84B54B8 /* BolusWarningViews.swift in Sources */,
 				9499095D9707DBD1F750A3FE /* ClinicReportView.swift in Sources */,
 				03F3AE9666825A4381CC19B5 /* DashboardChartView.swift in Sources */,
 				9D5A562EBCAED4305812FDAF /* DashboardView.swift in Sources */,
@@ -1249,6 +1256,7 @@
 				EC056AA22852551ADDDA7FC8 /* BolusCheckSummary.swift in Sources */,
 				4AAB2435C75ADA5A0FDE4D56 /* BolusProposalCard.swift in Sources */,
 				4F204898977732A8E44F8D84 /* BolusTour.swift in Sources */,
+				8A374B8A07A9251843C3641F /* BolusWarningSheet.swift in Sources */,
 				9B103CE7AD830CF0E0BA0CCD /* Brand.swift in Sources */,
 				6078FE037D6A1F94A7713FF3 /* CardDoseTimeline.swift in Sources */,
 				281A20FD1443B85FC348BC2A /* CareReminderCard.swift in Sources */,

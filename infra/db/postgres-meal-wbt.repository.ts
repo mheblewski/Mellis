@@ -184,23 +184,6 @@ export class PostgresMealWbtRepository {
     await this.inTransaction((client) => writeWbtReminder(client, args.patientId, args.mealRecordId, { kind: 'MANUAL', enabled: args.enabled }, args.remindAt, args.userId, args.now ?? new Date()));
   }
 
-  /**
-   * Moves a scheduled reminder to no earlier than notBefore (a split bolus's second part was just given, or is still
-   * open). The floor is kept (not_before, migration 081), so a later write that follows the meal never undoes it.
-   */
-  async postponeReminder(patientId: string, mealRecordId: string, notBeforeIso: string): Promise<void> {
-    await this.pool.query(
-      `
-        UPDATE meal_wbt_reminders
-        SET not_before = GREATEST(COALESCE(not_before, $3::timestamptz), $3::timestamptz),
-            remind_at = GREATEST(remind_at, $3::timestamptz), updated_at = now()
-        WHERE patient_id = $1::uuid AND meal_record_id = $2::uuid AND status = 'SCHEDULED'
-          AND (remind_at < $3::timestamptz OR not_before IS NULL OR not_before < $3::timestamptz)
-      `,
-      [patientId, mealRecordId, notBeforeIso],
-    );
-  }
-
   /** Enabled reminders due now and not older than maxAgeMinutes (an older one is no longer useful). */
   async listDueReminders(nowIso: string, maxAgeMinutes: number): Promise<WbtReminderRow[]> {
     const result = await this.pool.query(

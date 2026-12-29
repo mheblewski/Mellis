@@ -242,4 +242,31 @@ final class BolusForecastChartTests: XCTestCase {
         XCTAssertEqual(calculation.line, "↓ 0,8 j mniej niż z przelicznika (1,4 j): IOB i prognoza pętli")
         XCTAssertTrue(calculation.details?.contains("połowa drogi") == true)
     }
+
+    // 2026-11-24: "Trio przelicza po bolusie" waited for a reading newer than the bolus, not for Trio's recalculation.
+    private func loopChart(start: String, computed: String?) throws -> BolusForecastChart {
+        let computedJSON = computed.map { "\"\($0)\"" } ?? "null"
+        return try JSONDecoder().decode(BolusForecastChart.self, from: Data("""
+        {"policy_version":"bolus-forecast.v7","start":"\(start)","loop_computed_at":\(computedJSON),"step_minutes":5,
+         "baseline_source":"LOOP","dose_line":"LOOP_ONLY","baseline":[180,178],"with_dose":null,"band":[0,10],"low_at":null,
+         "low_from_dose":false,"carbs_g":0,"insulin_u":0}
+        """.utf8))
+    }
+
+    func testAfterABolusTheChartWaitsForTheLoopsRecalculationNotANewReading() throws {
+        let given = ServerDate.parse("2026-11-24T09:17:13.000Z")!
+        let now = given.addingTimeInterval(4 * 60)
+        // A new reading, the loop still from before the bolus (the pump did not answer): still waiting.
+        XCTAssertTrue(LoopAfterBolus.waiting(forecast: try loopChart(start: "2026-11-24T09:21:00.000Z", computed: "2026-11-24T09:16:50.000Z"), givenAt: given, now: now))
+        // Trio recalculated right after the bolus, before the next reading: done.
+        XCTAssertFalse(LoopAfterBolus.waiting(forecast: try loopChart(start: "2026-11-24T09:16:45.000Z", computed: "2026-11-24T09:17:30.000Z"), givenAt: given, now: now))
+        // No fresh loop forecast (the CGM trend) or an older server: a newer reading ends it, as before.
+        XCTAssertTrue(LoopAfterBolus.waiting(forecast: try loopChart(start: "2026-11-24T09:16:45.000Z", computed: nil), givenAt: given, now: now))
+        XCTAssertFalse(LoopAfterBolus.waiting(forecast: try loopChart(start: "2026-11-24T09:21:00.000Z", computed: nil), givenAt: given, now: now))
+        // No chart yet: waiting; after 15 min never.
+        XCTAssertTrue(LoopAfterBolus.waiting(forecast: nil, givenAt: given, now: now))
+        XCTAssertFalse(LoopAfterBolus.waiting(forecast: nil, givenAt: given, now: given.addingTimeInterval(15 * 60)))
+        XCTAssertFalse(LoopAfterBolus.isLate(givenAt: given, now: given.addingTimeInterval(6 * 60)))
+        XCTAssertTrue(LoopAfterBolus.isLate(givenAt: given, now: given.addingTimeInterval(6 * 60 + 1)))
+    }
 }

@@ -354,6 +354,35 @@ export class PostgresRemoteCommandRepository implements RemoteCommandStore {
     return rows.map(toRecord);
   }
 
+  /**
+   * meal-time.v1: Bolus tab commands that asked for "Pora na posiłek", whose bolus was given and whose carbs fell due
+   * within the last `lateMinutes` (later than that the push no longer helps). Given: by the command itself, or by its
+   * bolus-only retry after "carbs stored, bolus refused" (PARTIAL); `insulin_u` and `sent_at` are then the retry's.
+   */
+  async listDueMealTimes(nowIso: string, lateMinutes: number): Promise<RemoteCommandRecord[]> {
+    const rows = (await this.pool.query(
+      `SELECT c.*, given.insulin_u AS given_insulin_u, COALESCE(given.sent_at, given.authorized_at) AS given_at
+       FROM remote_commands c
+       JOIN LATERAL (
+         SELECT r.insulin_u, r.sent_at, r.authorized_at FROM remote_commands r
+         WHERE r.patient_id = c.patient_id AND r.status = 'SUCCEEDED' AND r.insulin_u > 0
+           AND (r.id = c.id OR (r.follows_command_id = c.id AND r.carbs_g = 0))
+         ORDER BY r.authorized_at LIMIT 1
+       ) given ON true
+       WHERE c.reminders @> '[{"kind": "MEAL_TIME"}]'::jsonb AND c.status IN ('SUCCEEDED', 'PARTIAL')
+         AND c.authorized_at >= $1::timestamptz - interval '2 hours'
+         AND (c.context->>'carbs_at')::timestamptz <= $1::timestamptz
+         AND (c.context->>'carbs_at')::timestamptz > $1::timestamptz - make_interval(mins => $2::int)
+       ORDER BY c.authorized_at`,
+      [nowIso, lateMinutes],
+    )).rows;
+    return rows.map((row) => ({
+      ...toRecord(row),
+      insulin_u: Number(row.given_insulin_u),
+      sent_at: row.given_at ? new Date(row.given_at).toISOString() : null,
+    }));
+  }
+
   async listMatchedWithInsulinSince(sinceIso: string): Promise<RemoteCommandRecord[]> {
     const rows = (await this.pool.query(
       `SELECT * FROM remote_commands

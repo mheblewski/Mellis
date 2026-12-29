@@ -898,12 +898,29 @@ final class UIPreviewFixtureHTTPClient: HTTPClient, @unchecked Sendable {
             #"{"code":"RECENT_BOLUS","key":"RECENT_BOLUS:fixture","message":"Bolus 1,2 j podano 10 min temu."}"#,
             #"{"code":"DOSE_ABOVE_CALCULATOR","key":"DOSE_ABOVE_CALCULATOR:fixture","severity":"DANGER","message":"\#(insulinText) j to o \#(insulinText) j więcej, niż wychodzi z danych (dawka obniżona na spadek glukozy: 0 j (prognoza ok. 65 mg/dL)). W ostatnich 120 min podano 3,8 j. Większa dawka grozi niedocukrzeniem."}"#,
         ].joined(separator: ",") : ownerRange && insulin > 0 ? Self.ownerRangeWarning(insulin: insulin, lineMin: drawsExcess ? withExcess.min() : nil) : ""
+        // GLUCOMIND_UI_FIXTURES_SHEET=low,soon,double,meal,recent: the reasons of the short sheet after the slide.
+        let sheetWarnings = insulin > 0 ? Self.sheetWarnings(insulin: insulinText) : []
+        let allWarnings = ([warnings] + sheetWarnings).filter { !$0.isEmpty }.joined(separator: ",")
         let forecast = #"{"policy_version":"bolus-forecast.v7","start":"\#(iso(start))","step_minutes":5,"baseline_source":"LOOP","dose_line":"\#(model ? "MODEL" : "LOOP_ONLY")","baseline":\#(ints(baseline)),"with_dose":\#(typed && model ? ints(withDose) : "null"),"total_with_dose":\#(total),"band":\#(ints(band)),"low_at":\#(lowAt),"low_from_dose":\#(model && lowIndex != nil),"carbs_g":\#(carbs),"insulin_u":\#(insulin),"meal_in_minutes":\#(Int(mealIn))\#(excessJSON)}"#
         let glucoseJSON = dose.map { #"{"value":\#(Int($0.glucose)),"observed_at":"\#(iso(start))","delta":\#(Int($0.per5)),"direction":"\#($0.direction)"}"# } ?? #"{"value":\#(flat ? 111 : 124),"observed_at":"\#(iso(start))","delta":\#(flat ? 0 : 1),"direction":"Flat"}"#
         let context = #"{"now":"\#(iso(0))","glucose":\#(glucoseJSON),"lowest_recent_glucose":121,"loop":{"iob_units":\#(dose?.iob ?? 1.85),"cob_grams":\#(dose == nil ? 23 : 0),"observed_at":"\#(iso(-120))"},"last_bolus":null,"bolus_history_known":true,"recent_remote_bolus":null,"icr_g_per_u":\#(Self.fixtureICR),"in_flight_command_id":null}"#
         let icrInsulin = carbs > 0 ? String(((Double(carbs) / Self.fixtureICR / 0.05).rounded(.down) * 5).rounded() / 100) : "null"
         let calculation = dose.map { #","dose_calculation":\#($0.json)"# } ?? ""
-        return #"{"carbs_g":\#(carbs),"insulin_u":\#(insulin),"icr_g_per_u":\#(Self.fixtureICR),"icr_insulin_u":\#(icrInsulin),"context":\#(context),"blocks":[],"warnings":[\#(warnings)],"bolus_step":0.05,"bolus_step_source":"SETTINGS","forecast":\#(forecast)\#(calculation),"icr_schedule":{"time_zone":"\#(TimeZone.current.identifier)","entries":[["00:00",\#(Self.fixtureICR)]]}}"#
+        return #"{"carbs_g":\#(carbs),"insulin_u":\#(insulin),"icr_g_per_u":\#(Self.fixtureICR),"icr_insulin_u":\#(icrInsulin),"context":\#(context),"blocks":[],"warnings":[\#(allWarnings)],"bolus_step":0.05,"bolus_step_source":"SETTINGS","forecast":\#(forecast)\#(calculation),"icr_schedule":{"time_zone":"\#(TimeZone.current.identifier)","entries":[["00:00",\#(Self.fixtureICR)]]}}"#
+    }
+
+    private static func sheetWarnings(insulin: String) -> [String] {
+        let asked = (ProcessInfo.processInfo.environment["GLUCOMIND_UI_FIXTURES_SHEET"] ?? "").split(separator: ",").map(String.init)
+        return asked.compactMap { reason in
+            switch reason {
+            case "low": return #"{"code":"INSULIN_WHILE_LOW","key":"INSULIN_WHILE_LOW:BELOW_70:64","severity":"DANGER","message":"Glukoza 64 mg/dL: najpierw węglowodany. Insulina teraz (\#(insulin) j) pogłębi niedocukrzenie; podaj ją tylko, jeśli na pewno tego chcesz."}"#
+            case "soon": return #"{"code":"INSULIN_WHILE_LOW","key":"INSULIN_WHILE_LOW:PREDICTED_LOW:78","severity":"DANGER","message":"Za chwilę niedocukrzenie: najpierw węglowodany."}"#
+            case "double": return #"{"code":"UNCONFIRMED_REMOTE_BOLUS","key":"UNCONFIRMED_REMOTE_BOLUS:fixture","message":"Zdalny bolus 1,2 j sprzed 8 min nie ma potwierdzenia z Trio i MÓGŁ zostać podany. Podaj kolejny tylko, jeśli wiesz, że tamten nie dotarł."}"#
+            case "meal": return #"{"code":"ALREADY_SENT_FOR_MEAL","key":"ALREADY_SENT_FOR_MEAL:fixture","severity":"DANGER","message":"8 min temu wysłano z rozmowy 10 g i 1,2 j (Makaron). Jeśli to ten sam posiłek, ta dawka poda insulinę drugi raz."}"#
+            case "recent": return #"{"code":"RECENT_INSULIN","key":"RECENT_INSULIN:fixture:3.8","severity":"DANGER","message":"W ostatnich 120 min podano 3,8 j. Bez aktualnego IOB dawki nie da się sprawdzić z insuliną aktywną: sprawdź, czy ta dawka nie powtarza już podanej."}"#
+            default: return nil
+            }
+        }
     }
 
     /// dose-range.v1 as the server says it for the owner_range fixture: proposals 1 j (calculator) and 1,4 j (carbs /

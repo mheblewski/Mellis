@@ -141,9 +141,10 @@ glukozy. Ilość węglowodanów liczy tak samo jak w ostrzeżeniu o możliwym hi
 [Powiadomienia](powiadomienia.md)). Tak samo jest, gdy ostatni odczyt był poniżej 70, ale ma już kilkadziesiąt minut (do godziny): niski odczyt,
 który nie jest świeży, to nie powód, żeby o nim zapomnieć.
 
-Insulinę możesz wtedy podać, ale tylko po osobnym potwierdzeniu: przed Face ID pojawia się okno „Glukoza jest niska”
-z przyciskiem **Podaj insulinę mimo niskiej glukozy**. Serwer odrzuca taką insulinę bez tego potwierdzenia. Same
-węglowodany nigdy nie są blokowane.
+Insulinę możesz wtedy podać, ale tylko po osobnym potwierdzeniu: przed Face ID pojawia się krótkie okno z glukozą w
+nagłówku (np. „Glukoza 64 ↘”). Zielony przycisk proponuje **Najpierw 10 g, insulina później** (albo **Wpisz
+węglowodany**, gdy pole jest puste), a czerwony mówi, co poda: **Podaj 2,4 j i 10 g mimo 64**. Serwer odrzuca taką
+insulinę bez tego potwierdzenia. Same węglowodany nigdy nie są blokowane.
 
 ## Linia pod dawką i ⓘ
 
@@ -297,8 +298,17 @@ Wykres służy do porównania dawek, a nie do odczytu cukru. Brak ostrzeżenia n
 
 ## Ostrzeżenia przed wysłaniem {#ostrzezenia-przed-wyslaniem}
 
-Przy wysyłaniu serwer liczy wszystko jeszcze raz, na najnowszych danych. Te ostrzeżenia trzeba przeczytać
-i potwierdzić, zanim dawka pójdzie do pętli:
+Gdy po przesunięciu suwaka coś wymaga decyzji, pojawia się **jedno krótkie okno**, także przy kilku powodach naraz:
+
+- **Nagłówek i jedna linijka**, np. „Prognoza poniżej 70” i „Także z tym posiłkiem. Kalkulator: 1 j.”.
+- **Główny przycisk** to bezpieczniejsze wyjście: **Zmień na 1 j**, **Najpierw 10 g, insulina później**, **Wpisz
+  węglowodany** albo powrót. Zmienia tylko formularz i niczego nie wysyła: potem jeszcze raz przesuń suwak.
+- **Czerwony przycisk** podaje dawkę i mówi dokładnie jaką: **Podaj 2,4 j i 10 g**. Potem jest Face ID.
+- **Dlaczego?** pokazuje po jednym zdaniu na każdy powód.
+
+Po **Zmień na X j** to samo pytanie nie wraca, chyba że dawka wzrośnie, dane się pogorszą albo pojawi się nowy powód.
+
+Przy wysyłaniu serwer liczy wszystko jeszcze raz, na najnowszych danych. O czym ostrzega:
 
 | O czym ostrzega | Kiedy się pojawia |
 |---|---|
@@ -308,15 +318,15 @@ i potwierdzić, zanim dawka pójdzie do pętli:
 | **Ten posiłek już wysłano** | w ostatnich 20 minutach wysłano bolus z tymi samymi węglowodanami (z dokładnością do 1 g albo 5 %) albo w ostatnich 90 minutach bolus z tą samą nazwą posiłku, z karty Bolus, z rozmowy albo z nowego posiłku. Karta w rozmowie ostrzega też, gdy w ciągu 3 godzin wysłano już kartę na ten posiłek. Kolejna dawka podałaby insulinę drugi raz. |
 | **Kalkulator dawki niedostępny** | kalkulator nie zadziałał. Dawka nie została sprawdzona, więc sprawdź ją sam. |
 | **Nie udało się sprawdzić, czy ten posiłek już wysłano** | serwer nie mógł przejrzeć historii bolusów. Sprawdź ją, zanim podasz. |
-| **Nie wiadomo, czy bolus został podany** | w ostatnich 3 godzinach pompa odpowiedziała niewyraźnie na zdalny bolus, a pętla nie zapisała go w Nightscoucie. Treść: „Nie wiadomo, czy bolus X j sprzed Y min został podany: pompa odpowiedziała niewyraźnie. Mellis liczy go jako podany, więc dalsze dawki są o niego mniejsze. Sprawdź historię bolusów w pompie: jeśli go tam nie ma, brakującą insulinę podaj w zakładce Bolus.” Insulina idzie dopiero po osobnym kroku: okno „Sprawdź historię bolusów w pompie” z przyciskiem **Sprawdziłem: tamtego bolusa nie ma, podaj**. |
+| **Nie wiadomo, czy bolus został podany** | w ostatnich 3 godzinach pompa odpowiedziała niewyraźnie na zdalny bolus, a pętla nie zapisała go w Nightscoucie. Treść: „Nie wiadomo, czy bolus X j sprzed Y min został podany: pompa odpowiedziała niewyraźnie. Mellis liczy go jako podany, więc dalsze dawki są o niego mniejsze. Sprawdź historię bolusów w pompie: jeśli go tam nie ma, brakującą insulinę podaj w zakładce Bolus.” Okno przed wysłaniem mówi „Możliwy podwójny bolus”, a insulina idzie dopiero po czerwonym przycisku **Nie ma go w pompie, podaj 2,4 j i 10 g**. |
 
 Niska glukoza ma własne, osobne potwierdzenie, opisane wyżej.
 
 Między przesunięciem suwaka a wysłaniem może przyjść nowy odczyt. Serwer odmawia wtedy tylko, gdy dane się pogorszyły:
 pojawiło się nowe ostrzeżenie, glukoza albo prognoza jest niższa o co najmniej 5 mg/dL albo podano nową insulinę. Gdy
-glukoza wzrosła albo się nie zmieniła, bolus idzie. Odmowę widać w oknie nad formularzem: „Nic nie zostało wysłane do
-Trio.”, **Dlaczego?** z powodem i liczbami, ryzyko z prognozy, przy niskiej glukozie **Najpierw węglowodany** i
-**Wróć do bolusa**. Po zamknięciu okna nad suwakiem zostaje jedna linijka „Dlaczego?”.
+glukoza wzrosła albo się nie zmieniła, bolus idzie. Odmowę widać w równie krótkim oknie „Nic nie wysłano”: jedna
+linijka z przyczyną, przycisk powrotu, a przy niskiej glukozie najpierw węglowodany. Po zamknięciu okna nad suwakiem
+zostaje jedna linijka „Dlaczego?”.
 
 ### Gdy pompa odpowiedziała niewyraźnie {#gdy-pompa-odpowiedziala-niewyraznie}
 

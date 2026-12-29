@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildLowRiskRows, firstOfRuns, fitLowRisk, lowRiskScore, LOW_RISK_MODEL_ID, type LowRiskParams } from './application/low-risk';
 import { isLowRiskCensorEnabled, LowRiskAlertService, lowRiskPushText, type LowRiskScoreEntry } from './application/low-risk-alert.service';
+import { lowRiskOnReading } from './application/low-risk-on-reading';
 
 const NOW = new Date('2026-11-07T12:00:00.000Z');
 const P = '11111111-1111-4111-8111-111111111111';
@@ -140,6 +141,38 @@ function harness(options: { patients?: string[]; tokens?: string[]; params?: Low
   });
   return { service, logged, pushes, pushedTo, setReadings: (next: typeof readings) => (readings = next) };
 }
+
+describe('scoring a reading as it is stored', () => {
+  it('scores it once, and the minute tick after it adds nothing', async () => {
+    const h = harness();
+    await h.service.scoreReadings(NOW);
+    expect(h.logged).toHaveLength(1);
+    await h.service.scoreReadings(NOW);
+    await h.service.tick(new Date(NOW.getTime() + 30_000));
+    expect(h.logged).toHaveLength(1);
+    expect(h.pushes).toHaveLength(1);
+  });
+
+  it('never fits: without a stored fit it waits for the minute tick', async () => {
+    const h = harness({ params: null });
+    await h.service.scoreReadings(NOW);
+    expect(h.logged).toEqual([]);
+  });
+
+  it('does not hold the alert decision: off, failed and too slow all return', async () => {
+    expect(await lowRiskOnReading.score(NOW)).toBe('OFF');
+    const slow = lowRiskOnReading.register(() => new Promise(() => {}));
+    expect(await lowRiskOnReading.score(NOW, 10)).toBe('TIMEOUT');
+    slow();
+    const failing = lowRiskOnReading.register(() => { throw new Error('x'); });
+    expect(await lowRiskOnReading.score(NOW)).toBe('FAILED');
+    failing();
+    const fine = lowRiskOnReading.register(async () => {});
+    expect(await lowRiskOnReading.score(NOW)).toBe('DONE');
+    fine();
+    expect(await lowRiskOnReading.score(NOW)).toBe('OFF');
+  });
+});
 
 describe('the fit without moments near pushed alerts', () => {
   function fitting(options: { stored: LowRiskParams | null; alertTimes?: string[] }) {

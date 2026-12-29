@@ -150,6 +150,11 @@ export interface ChangeGroup {
   windows?: Array<[number, number]>;
   /** The chart's smoothed mean lines, [minute from local midnight, mg/dL] (results from before 2026-11-23 have none). */
   profile?: { before: Array<[number, number]>; after: Array<[number, number]> };
+  /**
+   * Minutes under 54 in the compared hours, one entry per day: [local date, minutes], null when the day was not counted
+   * (role review 2026-11-24: the mean line hides a few long lows; results from before then have none).
+   */
+  below54?: { before: Array<[string, number | null]>; after: Array<[string, number | null]> };
 }
 
 export interface ChangePeriod {

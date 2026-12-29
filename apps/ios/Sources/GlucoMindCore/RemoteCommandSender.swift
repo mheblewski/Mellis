@@ -96,6 +96,8 @@ public struct RemoteCommandDraft: Equatable {
     public var createMeal = false
     /// The separate low-glucose alert confirmed insulin while glucose is below 70 or a low is near.
     public var lowGlucoseConfirmed = false
+    /// The caregiver said the unconfirmed earlier bolus is not in the pump (its own words on the red button).
+    public var pumpChecked = false
 
     public init(source: RemoteCommandSource, carbsG: Int, insulinU: Decimal, conversationID: String? = nil, proposalID: String? = nil, meal: RemoteCommandMeal? = nil, followsCommandID: String? = nil, acknowledgedWarnings: [String], confirmedAt: Date? = nil, pumpBolusStep: Decimal? = nil, wbtMealID: String? = nil, plannedBolusID: String? = nil) {
         self.confirmedAt = confirmedAt
@@ -745,8 +747,8 @@ struct RemoteCommandPipeline {
             request.device_authorization = signed?.authorization
             // Only the separate low-glucose alert sets it; the server refuses insulin while low without it.
             request.low_glucose_confirmed = draft.lowGlucoseConfirmed && draft.insulinU > 0 ? true : nil
-            // The same separate step answers "Sprawdziłem w pompie" when the alert asked about an unconfirmed bolus.
-            request.pump_checked = draft.lowGlucoseConfirmed && draft.insulinU > 0 ? true : nil
+            // Only "Nie ma go w pompie, podaj …" sets it.
+            request.pump_checked = draft.pumpChecked && draft.insulinU > 0 ? true : nil
             command = try await api.authorizeRemoteCommand(patientID: patientID, request: request)
         } catch {
             if error.isProposalExpired {

@@ -1602,7 +1602,7 @@ private struct ChipSheen: ViewModifier {
 }
 
 /// IOB, COB and the basal side by side, as wide as DashboardChipWidths says. Asked for its ideal width the row answers
-/// with what the values need, so ViewThatFits goes on to a shorter row when they do not fit.
+/// with what its look needs (equal short chips included), so ViewThatFits goes on to a shorter row when they do not fit.
 private struct ChipColumns: Layout {
     private let spacing: CGFloat = 8
 
@@ -1612,7 +1612,8 @@ private struct ChipColumns: Layout {
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let height = subviews.map { $0.sizeThatFits(.unspecified).height }.max() ?? 0
-        let needed = ideal(subviews).reduce(0, +) + spacing * CGFloat(max(0, subviews.count - 1))
+        let spacings = spacing * CGFloat(max(0, subviews.count - 1))
+        let needed = CGFloat(DashboardChipWidths.idealTotal(needs: ideal(subviews).map(Double.init))) + spacings
         return CGSize(width: proposal.width ?? needed, height: height)
     }
 

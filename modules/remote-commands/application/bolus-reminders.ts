@@ -15,7 +15,13 @@ export type BolusReminderRequest =
   | { kind: 'SECOND_DOSE'; trigger: 'GLUCOSE_RISING' }
   /** rest-later.v1 (owner 2026-11-10): while glucose falls, the second dose when it stops; forced after 3 h. */
   | { kind: 'SECOND_DOSE'; trigger: 'GLUCOSE_STOPPED_FALLING' }
-  | { kind: 'SECOND_DOSE'; trigger: 'AFTER_MINUTES'; minutes: number };
+  | { kind: 'SECOND_DOSE'; trigger: 'AFTER_MINUTES'; minutes: number }
+  /**
+   * meal-time.v1 (owner 2026-11-25, docs/product/meal-countdown-review.md): with "Za 15 min", a push when the meal is due
+   * ("Pora na posiłek"). Not the meal's reminder: it hangs on the command, needs no meal, and the worker sends it at the
+   * carbs' time.
+   */
+  | { kind: 'MEAL_TIME' };
 
 export const BOLUS_REMINDER_POLICY = {
   version: 'bolus-reminders.v1',
@@ -48,6 +54,8 @@ export function parseBolusReminders(raw: unknown): BolusReminderRequest[] | null
     if (typeof item !== 'object' || Array.isArray(item)) throw new ValidationError('reminders: each reminder is an object');
     if (entry.kind === 'WBT') {
       out.push({ kind: 'WBT' });
+    } else if (entry.kind === 'MEAL_TIME') {
+      out.push({ kind: 'MEAL_TIME' });
     } else if (entry.kind === 'SECOND_DOSE' && entry.trigger === 'GLUCOSE_RISING') {
       out.push({ kind: 'SECOND_DOSE', trigger: 'GLUCOSE_RISING' });
     } else if (entry.kind === 'SECOND_DOSE' && entry.trigger === 'GLUCOSE_STOPPED_FALLING') {
@@ -59,11 +67,11 @@ export function parseBolusReminders(raw: unknown): BolusReminderRequest[] | null
       }
       out.push({ kind: 'SECOND_DOSE', trigger: 'AFTER_MINUTES', minutes });
     } else {
-      throw new ValidationError('reminders: kind must be WBT, or SECOND_DOSE with trigger GLUCOSE_RISING, GLUCOSE_STOPPED_FALLING or AFTER_MINUTES');
+      throw new ValidationError('reminders: kind must be WBT, MEAL_TIME, or SECOND_DOSE with trigger GLUCOSE_RISING, GLUCOSE_STOPPED_FALLING or AFTER_MINUTES');
     }
   }
-  if (out.filter((reminder) => reminder.kind === 'WBT').length > 1 || out.filter((reminder) => reminder.kind === 'SECOND_DOSE').length > 1) {
-    throw new ValidationError('reminders: at most one WBT and one SECOND_DOSE');
+  if ((['WBT', 'SECOND_DOSE', 'MEAL_TIME'] as const).some((kind) => out.filter((reminder) => reminder.kind === kind).length > 1)) {
+    throw new ValidationError('reminders: at most one WBT, one SECOND_DOSE and one MEAL_TIME');
   }
   return out;
 }
@@ -75,6 +83,20 @@ export function readBolusReminders(value: unknown): BolusReminderRequest[] | nul
   } catch {
     return null;
   }
+}
+
+/** meal-time.v1: the push is sent at the carbs' time; later than this it no longer helps and is left out. */
+export const MEAL_TIME_LATE_MINUTES = 10;
+
+/**
+ * "🍽 Pora na posiłek · 45 g" / "Podano bolus 4,5 j o 12:34." (role review 2026-11-25: units in the body, as the second
+ * dose's push; "Podano" rather than "Bolus … podany"). The same words on every phone that gets it.
+ */
+export function mealTimePushContent(command: { carbs_g: number; insulin_u: number; sent_at: string | null; authorized_at: string }, timeZone: string): { title: string; body: string } {
+  return {
+    title: `🍽 Pora na posiłek · ${plNumber(Math.round(command.carbs_g))} g`,
+    body: `Podano bolus ${plNumber(command.insulin_u)} j o ${localTime(command.sent_at ?? command.authorized_at, timeZone)}.`,
+  };
 }
 
 /** "4,5" / "45" / "0,05": Polish decimals without trailing zeros. */
@@ -135,26 +157,6 @@ export function secondDoseGivenBefore<T extends { id: string; started_at: string
       && Date.parse(action.started_at) >= setMs
       && !args.used?.has(action.id))
     .sort((left, right) => Date.parse(left.started_at) - Date.parse(right.started_at))[0] ?? null;
-}
-
-/**
- * When a meal's WBT reminder may come after its second dose (audit 2026-10-26: never two insulin reminders at once, the
- * rule split parts already follow): not while the second dose is still to come; an hour after it was given; half an hour
- * after it came unanswered. Null: no second dose holds it.
- */
-export function wbtWaitForSecondDose(
-  reminders: Array<{ kind?: string | null; status: string; fired_at: string | null; dose_given_at?: string | null }>,
-  options: { given_gap_minutes: number; unanswered_gap_minutes: number },
-): { state: 'OPEN' } | { state: 'NOT_BEFORE'; at: string } | null {
-  let notBeforeMs: number | null = null;
-  for (const reminder of reminders.filter((candidate) => candidate.kind === 'SECOND_DOSE')) {
-    if (reminder.status === 'ACTIVE') return { state: 'OPEN' };
-    const at = reminder.dose_given_at
-      ? Date.parse(reminder.dose_given_at) + options.given_gap_minutes * 60_000
-      : reminder.status === 'FIRED' && reminder.fired_at ? Date.parse(reminder.fired_at) + options.unanswered_gap_minutes * 60_000 : null;
-    if (at !== null && Number.isFinite(at)) notBeforeMs = Math.max(notBeforeMs ?? at, at);
-  }
-  return notBeforeMs === null ? null : { state: 'NOT_BEFORE', at: new Date(notBeforeMs).toISOString() };
 }
 
 /** What the reconciler creates for a Bolus tab meal. */

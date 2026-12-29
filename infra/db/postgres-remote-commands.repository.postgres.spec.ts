@@ -169,6 +169,36 @@ describePostgres('remote commands (postgres)', { timeout: 120_000 }, () => {
     expect(plain.reminders).toBeNull();
   });
 
+  it('takes "Pora na posiłek" and "gdy przestanie spadać", and finds the due meal times (migration 123)', async () => {
+    const repo = new RepositoryClass(pool);
+    const now = Date.now();
+    const carbsAt = new Date(now - 2 * 60_000).toISOString();
+    const reminders = [{ kind: 'MEAL_TIME' as const }, { kind: 'SECOND_DOSE' as const, trigger: 'GLUCOSE_STOPPED_FALLING' as const }];
+    const later = (at: string, extra: Partial<NewRemoteCommand> = {}) => command({ source: 'BOLUS_SCREEN', meal_payload: null, reminders, context: { ...command().context, carbs_at: at } as NewRemoteCommand['context'], ...extra });
+    const stored = await repo.insert(later(carbsAt));
+    expect((await repo.get(patientId, stored.id))?.reminders).toEqual(reminders);
+    // Not given yet: no push.
+    expect(await repo.listDueMealTimes(new Date(now).toISOString(), 10)).toEqual([]);
+    await repo.transition(patientId, stored.id, 'SENT', { sent_at: new Date(now - 17 * 60_000).toISOString() });
+    await repo.transition(patientId, stored.id, 'SUCCEEDED', { status_message: 'Bolus podany' });
+    expect((await repo.listDueMealTimes(new Date(now).toISOString(), 10)).map((row) => row.id)).toEqual([stored.id]);
+    // Before the carbs' time, and too late after it: nothing.
+    expect(await repo.listDueMealTimes(new Date(now - 3 * 60_000).toISOString(), 10)).toEqual([]);
+    expect(await repo.listDueMealTimes(new Date(now + 9 * 60_000).toISOString(), 10)).toEqual([]);
+    await expect(repo.insert(command({ source: 'BOLUS_SCREEN', meal_payload: null, reminders: [{ kind: 'MEAL_TIME' }, { kind: 'MEAL_TIME' }] as never }))).rejects.toThrow(/remote_commands_reminders_check/);
+
+    // Carbs kept, bolus refused (PARTIAL), then the bolus alone again: the push still comes, with the retry's dose.
+    const refused = await repo.insert(later(new Date(now - 1 * 60_000).toISOString(), { insulin_u: 3 }));
+    await repo.transition(patientId, refused.id, 'SENT', { sent_at: new Date(now - 16 * 60_000).toISOString() });
+    await repo.transition(patientId, refused.id, 'PARTIAL', { status_message: 'Bolus odrzucony' });
+    expect((await repo.listDueMealTimes(new Date(now).toISOString(), 10)).map((row) => row.id)).toEqual([stored.id]);
+    const retry = await repo.insert(command({ source: 'BOLUS_SCREEN', meal_payload: null, carbs_g: 0, insulin_u: 2.5, follows_command_id: refused.id }));
+    await repo.transition(patientId, retry.id, 'SENT', { sent_at: new Date(now - 15 * 60_000).toISOString() });
+    await repo.transition(patientId, retry.id, 'SUCCEEDED', { status_message: 'Bolus podany' });
+    const due = await repo.listDueMealTimes(new Date(now).toISOString(), 10);
+    expect(due.map((row) => [row.id, row.insulin_u, row.sent_at])).toEqual([[stored.id, 4.6, expect.any(String)], [refused.id, 2.5, new Date(now - 15 * 60_000).toISOString()]]);
+  });
+
   it('queues one Nightscout read per source and time after Trio answered, once per command', async () => {
     const repo = new RepositoryClass(pool);
     const source = (await pool.query(`INSERT INTO sources (patient_id, source_system, source_key, source_version, metadata) VALUES ($1::uuid, 'NIGHTSCOUT', 'ns-test', 'v1', '{}'::jsonb) RETURNING id`, [patientId])).rows[0].id as string;
@@ -528,7 +558,7 @@ describePostgres('remote commands (postgres)', { timeout: 120_000 }, () => {
     expect((await repo.listForMeal(patientId, meal)).map((row) => row.id)).toEqual([first.id, retry.id]);
   });
 
-  it('plans the second part of a split card on its meal, gives it once and moves the WBT reminder', async () => {
+  it('plans the second part of a split card on its meal, gives it once and leaves the WBT reminder 2.5 h after the meal', async () => {
     const repo = new RepositoryClass(pool);
     const loopActions = new LoopActionsClass(pool);
     const meals = new MealRecordsClass(pool);
@@ -542,7 +572,7 @@ describePostgres('remote commands (postgres)', { timeout: 120_000 }, () => {
       [patientId, startsAt],
     );
     await pool.query(`INSERT INTO loop_action_epochs (patient_id, starts_at) VALUES ($1::uuid, $2::timestamptz)`, [patientId, startsAt]);
-    const planned = new PlannedBolusService({ store: plans, commands: repo, postponeWbtReminder: (patient, meal, at) => wbt.postponeReminder(patient, meal, at) });
+    const planned = new PlannedBolusService({ store: plans, commands: repo });
     const reconciler = new ReconcilerClass({
       commands: repo,
       loopActions,
@@ -595,15 +625,10 @@ describePostgres('remote commands (postgres)', { timeout: 120_000 }, () => {
     // One meal; its own retry chain does not show the planned part.
     expect((await pool.query(`SELECT count(*)::int AS n FROM meal_records WHERE patient_id = $1::uuid`, [patientId])).rows[0].n).toBe(1);
     expect((await repo.listForMeal(patientId, mealId)).map((row) => row.id)).toEqual([first.id]);
-    // WBT an hour after the second part at the earliest; an AUTO update keeps it there.
-    const reminder = await wbt.getReminder(patientId, mealId);
-    const resolvedAt = Date.parse((await plans.get(patientId, plan.id))!.resolved_at!);
-    // 2.5 h after the meal's start, which is its earliest entry: the part's entry here is a few seconds before the
-    // first one (the commands were authorized at once), and the time follows the meal (migration 081).
+    // WBT stays 2.5 h after the meal's start (owner 2026-11-27), its earliest entry: the part's entry here is a few
+    // seconds before the first one (the commands were authorized at once), and the time follows the meal (migration 081).
     const mealStart = Math.min(mealAt, partAt);
-    expect(Date.parse(reminder!.remind_at)).toBe(Math.max(mealStart + 150 * 60_000, resolvedAt + 60 * 60_000));
-    await wbt.setAutoReminder({ patientId, mealRecordId: mealId, enabled: true, remindAt: new Date(mealAt + 150 * 60_000).toISOString() });
-    expect((await wbt.getReminder(patientId, mealId))!.remind_at).toBe(reminder!.remind_at);
+    expect(Date.parse((await wbt.getReminder(patientId, mealId))!.remind_at)).toBe(mealStart + 150 * 60_000);
     // Nothing open any more; a second plan for the meal can be made later, never two open ones.
     expect(await plans.listOpen()).toEqual([]);
     await expect(repo.insert(command({ source: 'PLANNED_BOLUS', purpose: 'MEAL_PART', target_meal_record_id: mealId, planned_bolus_id: null }))).rejects.toThrow(/remote_commands_purpose_check/);

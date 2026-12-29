@@ -169,6 +169,8 @@ struct SituationBlock: View {
         case "SOFT_DOSE": return 80
         case "FORECAST_DOSE": return 96
         case "CHECK": return 66
+        // Only while the countdown is drawn: once the meal is due the slot is empty and the glucose takes the room.
+        case "MEAL": return situation.mealMinutesLeft(now: now) == nil ? 132 : 66
         default: return 132
         }
     }
@@ -278,8 +280,15 @@ struct SituationBlock: View {
                 EmptyView()
             } else {
                 // A countdown, not a clock time: shorter than the glucose and it answers "how long" (owner, 2026-11-13).
-                let minutes = situation.checkMinutesLeft(now: now).map { "\($0) min" } ?? second.value
-                amountView(label: "Kolejne sprawdzenie za", value: minutes, unit: nil, note: nil, size: 88)
+                let left = situation.checkMinutesLeft(now: now)
+                amountView(label: "Kolejne sprawdzenie za", value: left.map { "\($0) min" } ?? second.value, unit: nil, note: nil, size: 88)
+                    .accessibilityLabel(left.map { "Kolejne sprawdzenie za \(NowSituation.minutesSpoken($0))" } ?? "Kolejne sprawdzenie za \(second.value)")
+            }
+        case "MEAL":
+            // v7: the meal of a "Za 15 min" bolus, counted down here; at its time the slot empties, as the check's does.
+            if let left = situation.mealMinutesLeft(now: now) {
+                amountView(label: "Posiłek za", value: "\(left) min", unit: nil, note: nil, size: 88)
+                    .accessibilityLabel("Posiłek za \(NowSituation.minutesSpoken(left))")
             }
         default:
             let minutes = situation.glucose?.observedAt.map { StaleReading.shortSpan(minutes: DashboardFormat.wholeMinutes(since: $0, now: now)) } ?? second.value

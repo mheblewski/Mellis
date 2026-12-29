@@ -14,7 +14,8 @@ Mellis wysyła powiadomienia z serwera, więc przychodzą także wtedy, gdy apli
 | **Bolus po posiłku · 40 g** | odłożony bolus: glukoza przestała spadać. W powiadomieniu nie ma dawki: karta liczy ją po otwarciu na aktualnych danych | stuknij, sprawdź dawkę i wyślij |
 | **Dawka mniejsza niż z przelicznika** | tylko gdy na serwerze włączono `MEAL_UNDERDOSE_ENABLED` (domyślnie wyłączone): dawka do posiłku była wyraźnie mniejsza niż węglowodany / ICR, a glukoza szybko rośnie ([warunki i treść](#dawka-mniejsza-niz-z-przelicznika)) | stuknij: karta liczy resztę dawki na aktualnych danych; sprawdź ją i zdecyduj |
 | **⚠️ Nie wiadomo, czy bolus został podany** | pompa odpowiedziała niewyraźnie na zdalny bolus, a pętla nie zapisała go w Nightscoucie w ciągu ok. 30 sekund; treść: „Pompa odpowiedziała niewyraźnie. Sprawdź historię bolusów w pompie, zanim podasz kolejny.” | sprawdź historię bolusów w pompie; Mellis liczy ten bolus jako podany ([więcej](dawki.md#gdy-pompa-odpowiedziala-niewyraznie)) |
-| **Przypomnienie o WBT** | ok. 2,5 godziny po tłustym albo białkowym posiłku, jeśli wybrałeś przypomnienie | stuknij i zdecyduj o dawce na tłuszcz i białko |
+| **🍽 Pora na posiłek · 45 g** | po bolusie z „Za 15 min”, gdy przychodzi godzina posiłku; można to odznaczyć pod **Przypomnij** przed wysłaniem | pora zacząć posiłek |
+| **Przypomnienie o WBT** | 2,5 godziny po pierwszej części tłustego albo białkowego posiłku, jeśli wybrałeś przypomnienie, także gdy kolejna dawka jeszcze czeka | stuknij i zdecyduj o dawce na tłuszcz i białko |
 | treść przypomnienia, np. **Zmierz glukozę** | przypomnienie ustawione w czacie: tytułem jest sama notatka | stuknij, żeby wrócić do rozmowy |
 | **Pytanie od Mellis** | AI potrzebuje od Ciebie doprecyzowania, żeby odpowiedzieć | stuknij i odpowiedz |
 | **Odpowiedź gotowa** | AI odpowiedziało na Twoje pytanie, a aplikacja jest zamknięta albo w tle | stuknij, żeby przeczytać |
@@ -209,7 +210,8 @@ W godzinach ciszy:
   może się skończyć ok. 3:00”. Po ciszy przychodzi jedno powiadomienie „Po godzinach ciszy” ze świeżymi liczbami; to,
   co w nocy wymieniono albo naładowano, nie przychodzi. Pusty zbiornik przychodzi osobno, jako pilny.
 - **Wzorce, aktualizacja, plan posiłków i przekazane ustawienia** czekają do końca ciszy (najdłużej 2 godz. po nim).
-- **Zawsze przychodzą**: bolusy i WBT, przypomnienia i odpowiedzi w rozmowach. „Opiekun … podał” nie przychodzi (widać
+- **Zawsze przychodzą**: bolusy i WBT, przypomnienia i odpowiedzi w rozmowach. „Pora na posiłek” przychodzi w ciszy tylko
+  na telefon osoby, która podała bolus. „Opiekun … podał” nie przychodzi (widać
   to w historii bolusów).
 
 Gdy cisza trwa, przy dzwonku na górze jest mały księżyc. Dzwonek zapisuje wszystkie zdarzenia o ich prawdziwej porze.

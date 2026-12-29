@@ -41,6 +41,7 @@ function setup(devices: Array<{ push_token: string; user_id?: string | null; mea
     sendDoseGiven: vi.fn().mockResolvedValue(undefined),
     sendMealPlanReminder: vi.fn().mockResolvedValue(undefined),
     sendRemoteSettingsHandoff: vi.fn().mockResolvedValue(undefined),
+    sendMealTimeReminder: vi.fn().mockResolvedValue(undefined),
   };
   // A deactivated token is no longer listed (as in listActivePatientDevices).
   const deactivate = vi.fn(async (token: string) => {
@@ -157,6 +158,14 @@ describe('PushOutbox (push-outbox.v1)', () => {
     expect(push.sendRemoteSettingsHandoff.mock.calls.map(([input]) => input.pushToken)).toEqual(['ania-1', 'ania-2']);
     expect(push.sendRemoteSettingsHandoff).toHaveBeenCalledWith(expect.objectContaining({ patientId: 'p1', handoffId: 'h1', body: 'Tomek przekazał Ci ustawienia Trio dla: Zosia' }));
     expect(push.sendCareReminder).not.toHaveBeenCalled();
+  });
+
+  it('"Pora na posiłek" goes to every phone and tells each whether it is the bolus giver\'s (meal-time.v1)', async () => {
+    const { outbox, push } = setup([{ push_token: 'owner', user_id: 'u-owner' }, { push_token: 'ewa', user_id: 'u-ewa' }, { push_token: 'old', user_id: null }]);
+    const request: PushOutboxRequest = { kind: 'meal_time', sender_user_id: 'u-owner', input: { patientId: 'p1', commandId: 'c1', title: '🍽 Pora na posiłek · 45 g', body: 'Podano bolus 4,5 j o 12:34.' } };
+    const result = await outbox.dispatch({ dedupeKey: 'meal-time:c1', patientId: 'p1', request, ttlMinutes: 10, now: NOW });
+    expect(result).toEqual({ delivered: 3, devices: 3, retrying: false });
+    expect(push.sendMealTimeReminder.mock.calls.map(([input, options]) => [input.pushToken, options.quiet.ownBolus])).toEqual([['owner', true], ['ewa', false], ['old', false]]);
   });
 
   describe('meal plan pushes', () => {

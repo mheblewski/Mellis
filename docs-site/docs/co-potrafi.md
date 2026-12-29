@@ -278,7 +278,9 @@ Bolus i węglowodany wysłane prosto do Trio albo Loopa. Karta pojawia się po u
   (np. „Trio teraz”), a przerywana to prognoza po wpisanym posiłku i dawce („po posiłku i dawce”). Pod glukozą jest
   jedna linijka, tylko gdy coś wymaga uwagi; stuknij ją, żeby zobaczyć wszystkie ostrzeżenia.
 - **Węglowodany**: wpisujesz gramy (najwyżej trzy cyfry). **Teraz | Za 15 min**: przy „Za 15 min” węglowodany trafią do
-  pętli z godziną posiłku, a dawka jest liczona na ten moment.
+  pętli z godziną posiłku, a dawka jest liczona na ten moment. Po takim bolusie ekran Teraz odlicza „Posiłek za 12 min”
+  na telefonach obu opiekunów, a na wykresie jest linia z godziną posiłku. Gdy glukoza jest poniżej 90 (albo poniżej 110
+  i szybko spada), Teraz mówi, że można zacząć posiłek od razu.
 - **Insulina**: po wpisaniu węglowodanów od razu jest dawka z ICR (węglowodany ÷ ICR). **ⓘ** w rogu („Skąd ta dawka”)
   pokazuje całe wyliczenie. Możesz też wpisać własną dawkę.
 - **Pod dawką** jest dawka policzona inaczej: z kalkulatora pętli (z aktywną insuliną i trendem), np. „0,8 j ·
@@ -288,9 +290,10 @@ Bolus i węglowodany wysłane prosto do Trio albo Loopa. Karta pojawia się po u
   [Jak Mellis proponuje dawki](codzienne/dawki.md#dawka-pod-liczba).
 - Gdy glukoza jest niska albo zaraz będzie, dawka teraz to 0 j, a najpierw są węglowodany. Dawka przy niskiej glukozie
   wymaga osobnego potwierdzenia przed wysłaniem.
-- Gdy serwer nie wyśle bolusa, mówi to okno nad formularzem: „Nic nie zostało wysłane do Trio.”, **Dlaczego?** z
-  powodem i liczbami, a przy niskiej glukozie **Najpierw węglowodany**. Telefon wibruje, a gdy karta Bolus nie jest na
-  wierzchu, przychodzi powiadomienie. Szczegóły:
+- Gdy dawka wymaga uwagi, po przesunięciu suwaka pojawia się jedno krótkie okno: powód, bezpieczniejsze wyjście (np.
+  **Zmień na 1 j**) i czerwony przycisk, który mówi, co poda. Reszta jest pod **Dlaczego?**.
+- Gdy serwer nie wyśle bolusa, mówi to okno „Nic nie wysłano” z przyczyną w jednej linijce. Telefon wibruje, a gdy
+  karta Bolus nie jest na wierzchu, przychodzi powiadomienie. Szczegóły:
   [Ostrzeżenia przed wysłaniem](codzienne/dawki.md#ostrzezenia-przed-wyslaniem).
 - **Suwak** wysyła bolus. Dopóki Mellis liczy, suwak mówi „Liczę dawkę…” (po 4 sekundach „Liczę dłużej niż zwykle…”).
   Każde polecenie potwierdzasz Face ID. Pod suwakiem i na ekranie potwierdzenia widać, dla kogo jest dawka.
@@ -301,7 +304,8 @@ Bolus i węglowodany wysłane prosto do Trio albo Loopa. Karta pojawia się po u
 </figure>
 
 - **Przypomnij**, pod suwakiem: przypomnienie o dawce na tłuszcz i białko (WBT) albo o kolejnej dawce, o wybranej
-  godzinie albo gdy glukoza zacznie rosnąć. Jeśli zmienisz węglowodany posiłku, Mellis zaproponuje przeliczenie kolejnej
+  godzinie albo gdy glukoza zacznie rosnąć. Przy „Za 15 min” zaznacza się też **Posiłek za 15 min**: powiadomienie
+  „Pora na posiłek”, gdy przychodzi czas jedzenia (możesz je odznaczyć). Jeśli zmienisz węglowodany posiłku, Mellis zaproponuje przeliczenie kolejnej
   dawki.
 - **Zapisz jako posiłek**, obok: bolus z węglowodanami trafia do karty Posiłki. Odznacz je, gdy to nie był posiłek (np.
   korekta z węglowodanami). Gdy ustawisz przypomnienie, pole zostaje zaznaczone, bo przypomnienie należy do posiłku.
@@ -371,7 +375,8 @@ tym, co warto pokazać w poradni. **Nigdy nie proponuje dawki ani zmiany ustawie
 - Zmiana wpisana w Trio dostaje kartę **Zmiana z …**, która porównuje te same godziny 14 dni przed zmianą i po niej:
   wykres średniej glukozy przed (szara linia) i po (zielononiebieska) oraz cztery kafelki z czasem poniżej 54,
   poniżej 70, powyżej 180 i powyżej 250. Wartość „po” jest zielona, gdy jest lepiej, czerwona, gdy gorzej, a szara,
-  gdy prawie się nie zmieniła. Karta nie mówi, czy zmiana pomogła: w tych tygodniach mogło się zmienić też co innego.
+  gdy prawie się nie zmieniła. Pod wykresem są słupki z minutami poniżej 54 w każdym dniu, bo średnia ukrywa pojedyncze
+  długie spadki. Karta nie mówi, czy zmiana pomogła: w tych tygodniach mogło się zmienić też co innego.
 
 <figure class="clip" id="film-wzorce">
 <video controls muted playsinline preload="none" poster="../assets/clips/f-wzorce.jpg"><source src="../assets/clips/f-wzorce.mp4" type="video/mp4"></video>

@@ -1,5 +1,6 @@
 import { Logger } from '@nestjs/common';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { lowRiskOnReading } from '@modules/glucose-forecast/application/low-risk-on-reading';
 import { glucoseReadingSignal } from '@modules/glucose-alerts/application/glucose-reading-signal';
 import { WorkerService } from './worker.service';
 
@@ -75,6 +76,40 @@ describe('rescue carb alerts after a new reading', () => {
       clearInterval((worker as any).rescueCarbTimer);
     }
   });
+  it('scores a new reading with the low-risk model before the rescue run, not on a minute run (2026-12-29)', async () => {
+    const { worker } = buildWorker();
+    const order: string[] = [];
+    const unregister = lowRiskOnReading.register(async () => { await Promise.resolve(); order.push('model'); });
+    (worker as any).rescueCarbAlerts = { run: vi.fn(async () => { order.push('rescue'); return {}; }) };
+    (worker as any).rescueCarbTimer = setInterval(() => undefined, 60_000);
+    try {
+      await worker.evaluateRescueCarbAlerts();
+      expect(order).toEqual(['rescue']);
+      await (worker as any).runSourceSync('source-1');
+      await settle(worker);
+      expect(order).toEqual(['rescue', 'model', 'rescue']);
+    } finally {
+      clearInterval((worker as any).rescueCarbTimer);
+      unregister();
+    }
+  });
+
+  it('runs the rescue evaluation also when the model fails', async () => {
+    const { worker } = buildWorker();
+    const unregister = lowRiskOnReading.register(async () => { throw new Error('model'); });
+    const run = vi.fn().mockResolvedValue({});
+    (worker as any).rescueCarbAlerts = { run };
+    (worker as any).rescueCarbTimer = setInterval(() => undefined, 60_000);
+    try {
+      await (worker as any).runSourceSync('source-1');
+      await settle(worker);
+      expect(run).toHaveBeenCalledTimes(1);
+    } finally {
+      clearInterval((worker as any).rescueCarbTimer);
+      unregister();
+    }
+  });
+
   it('signals the glucose push after the rescue run that saw the reading, not after a minute run (2026-11-14)', async () => {
     const { worker, nightscoutSyncService } = buildWorker();
     const order: string[] = [];

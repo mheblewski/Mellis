@@ -189,6 +189,49 @@ final class DoseCalculatorTests: XCTestCase {
         XCTAssertEqual(sender.drafts.first?.lowGlucoseConfirmed, true, "the server needs low_glucose_confirmed (review H1)")
     }
 
+    func testAnUnconfirmedBolusNeedsItsOwnConfirmation() async {
+        let api = CalculatorAPI()
+        api.warnings = [RemoteCommandNotice(code: "UNCONFIRMED_REMOTE_BOLUS", key: "UNCONFIRMED_REMOTE_BOLUS:x", message: "Zdalny bolus 1,2 j sprzed 8 min …")]
+        let sender = CountingSender()
+        let model = viewModel(api, sender: sender)
+        model.carbsText = "30"
+        await model.refreshPreview()
+        await model.slideToGive(lowGlucoseConfirmed: true)
+        XCTAssertTrue(sender.drafts.isEmpty, "a low's confirmation says nothing about the pump")
+        XCTAssertTrue(model.pendingLowGlucoseConfirmation)
+        await model.slideToGive(pumpChecked: true)
+        XCTAssertEqual(sender.drafts.first?.pumpChecked, true)
+        XCTAssertEqual(sender.drafts.first?.lowGlucoseConfirmed, false)
+    }
+
+    func testTheSheetsButtonsOnlyChangeTheForm() async throws {
+        let api = CalculatorAPI()
+        api.calculation = lowered
+        api.warnings = [RemoteCommandNotice(code: "DOSE_ABOVE_PROPOSALS", key: "d", message: "4 j to 2,8 j więcej.", severity: "DANGER")]
+        let sender = CountingSender()
+        let model = viewModel(api, sender: sender)
+        model.carbsText = "30"
+        model.insulinText = "4"
+        await model.refreshPreview()
+        let empty = BolusCheckSummary(items: [])
+        let sheet = try XCTUnwrap(model.warningSheet(summary: empty, loopLowAt: nil, loopGenitive: "Trio"))
+        XCTAssertEqual(sheet.main, .change(units: 1.2))
+
+        model.apply(.carbsFirst(grams: 30), from: sheet)
+        XCTAssertEqual(model.insulinText, "0")
+        XCTAssertEqual(model.reminderPlan.secondDose, .whenStoppedFalling)
+        model.undoCarbsFirst()
+        XCTAssertEqual(model.insulinText, "4")
+        XCTAssertNil(model.reminderPlan.secondDose)
+
+        model.apply(sheet.main, from: sheet)
+        XCTAssertEqual(model.insulinText, "1,2")
+        await model.refreshPreview()
+        let again = try XCTUnwrap(model.warningSheet(summary: empty, loopLowAt: nil, loopGenitive: "Trio"))
+        XCTAssertTrue(model.silencesWarning(again), "the sheet does not come back after the change")
+        XCTAssertTrue(sender.drafts.isEmpty)
+    }
+
     func testOnlyTheSeparateStepMarksTheCommandLowGlucoseConfirmed() async {
         // Without INSULIN_WHILE_LOW nothing is marked, even if the caller passes the flag.
         let api = CalculatorAPI()

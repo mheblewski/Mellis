@@ -8,6 +8,7 @@ import {
   LIVE_ACTIVITY_STALE_NUDGE_SLACK_MS,
   LIVE_ACTIVITY_STALE_NUDGE_WINDOW_MS,
   LIVE_ACTIVITY_TWO_PATIENT_MIN_INTERVAL_MS,
+  LIVE_ACTIVITY_UNANSWERED_START_RETRY_MS,
   staleNudgeDue,
   type LiveActivityStore,
 } from './live-activity-pusher';
@@ -187,6 +188,24 @@ describe('LiveActivityPusher', () => {
     const waiting = harness([subscription({ update_token: null, start_requested_at: new Date(NOW.getTime() - 10 * 60_000).toISOString() })]);
     await waiting.pusher.tick(NOW);
     expect(waiting.sent).toEqual([]);
+  });
+
+  it('a start the phone never answered is not repeated every 30 min (each one would stack another activity)', async () => {
+    const at = (minutesAgo: number) => new Date(NOW.getTime() - minutesAgo * 60_000).toISOString();
+    const unanswered = (requested: string) => subscription({ update_token: null, activity_id: null, activity_started_at: null, start_requested_at: requested, last_push_at: requested });
+    for (const minutesAgo of [31, 90, 240, 7 * 60]) {
+      const { pusher, sent } = harness([unanswered(at(minutesAgo))]);
+      await pusher.tick(NOW);
+      expect(sent, `${minutesAgo} min after`).toEqual([]);
+    }
+    // At the latest when iOS has ended the unanswered one.
+    const late = harness([unanswered(new Date(NOW.getTime() - LIVE_ACTIVITY_UNANSWERED_START_RETRY_MS).toISOString())]);
+    await late.pusher.tick(NOW);
+    expect(late.sent.map((push) => push.aps.event)).toEqual(['start']);
+    // The phone spoke since (an end it saw sets start_requested_at without a push): the 30-min rule again.
+    const ended = harness([subscription({ update_token: null, activity_id: null, activity_started_at: null, start_requested_at: at(31), last_push_at: at(200) })]);
+    await ended.pusher.tick(NOW);
+    expect(ended.sent.map((push) => push.aps.event)).toEqual(['start']);
   });
 
   it('without a push-to-start token it waits for the app', async () => {
